@@ -54,12 +54,12 @@ final class ConnectionListController: NSWindowController, NSWindowDelegate, NSTa
     required init?(coder: NSCoder) { fatalError("not used") }
 
     private func makeContent() -> NSView {
-        let columns = [("name", "Name", 140), ("address", "Address", 210), ("status", "Status", 100)]
+        let columns = [("name", "Name", 140), ("address", "Address", 190), ("status", "Status", 110)]
         for (identifier, title, width) in columns {
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(identifier))
             column.title = title
             column.width = CGFloat(width)
-            column.minWidth = 80
+            column.minWidth = identifier == "status" ? 110 : 80
             table.addTableColumn(column)
         }
         table.dataSource = self
