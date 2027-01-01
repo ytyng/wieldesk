@@ -1,0 +1,279 @@
+import Foundation
+import Network
+import os
+import RoyalVNCKit
+import WieldeskCore
+
+/// A VNC connection through RoyalVNCKit. Only the library's protocol side is
+/// used: its view, its keyboard handling and its clipboard monitor would act
+/// behind the back of Wieldesk's own.
+public final class VNCSession: RemoteSession {
+    public weak var delegate: RemoteSessionDelegate?
+
+    private let connection: VNCConnection
+    private let events = Events()
+    @MainActor private var hasEnded = false
+    @MainActor private var isDisconnecting = false
+
+    public init(host: String, port: Int) {
+        connection = VNCConnection(
+            settings: VNCConnection.Settings(
+                isDebugLoggingEnabled: false,
+                hostname: host,
+                port: UInt16(clamping: port),
+                isShared: true,
+                isScalingEnabled: false,
+                useDisplayLink: false,
+                // Anything but .none lets key events through; the differences
+                // only concern the library's own view.
+                inputMode: .forwardKeyboardShortcutsIfNotInUseLocally,
+                isClipboardRedirectionEnabled: false,
+                colorDepth: .depth24Bit,
+                frameEncodings: .default
+            ),
+            logger: SessionLogger()
+        )
+        events.session = self
+        connection.delegate = events
+        connection.onServerCutText = { [weak self] text in
+            DispatchQueue.main.async { self?.received(cutText: text) }
+        }
+    }
+
+    @MainActor public func connect() {
+        connection.connect()
+    }
+
+    @MainActor public func disconnect() {
+        guard !hasEnded, !isDisconnecting else { return }
+        isDisconnecting = true
+        // The key-ups sent just before have to leave first: a server may keep
+        // the keys of a vanished client held.
+        drain(attempts: 20)
+    }
+
+    @MainActor private func drain(attempts: Int) {
+        guard connection.connectionState.status == .connected, connection.hasPendingMessages, attempts > 0 else {
+            connection.disconnect()
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { [self] in
+            drain(attempts: attempts - 1)
+        }
+    }
+
+    public func send(_ event: RemoteKeyEvent) {
+        guard let symbol = KeySymbols.symbol(for: event.key) else { return }
+        if event.isDown {
+            connection.keyDown(VNCKeyCode(symbol))
+        } else {
+            connection.keyUp(VNCKeyCode(symbol))
+        }
+    }
+
+    @MainActor public func send(_ event: RemotePointerEvent) {
+        let x = UInt16(clamping: event.position.x)
+        let y = UInt16(clamping: event.position.y)
+        switch event.action {
+        case .move:
+            connection.mouseMove(x: x, y: y)
+        case .down(let button):
+            connection.mouseButtonDown(button.vnc, x: x, y: y)
+        case .up(let button):
+            connection.mouseButtonUp(button.vnc, x: x, y: y)
+        case .scroll(let stepsX, let stepsY):
+            if stepsY != 0 {
+                connection.mouseWheel(stepsY > 0 ? .up : .down, x: x, y: y, steps: UInt32(abs(stepsY)))
+            }
+            if stepsX != 0 {
+                connection.mouseWheel(stepsX > 0 ? .left : .right, x: x, y: y, steps: UInt32(abs(stepsX)))
+            }
+        }
+    }
+
+    @MainActor public func sendClipboard(_ text: String) -> Bool {
+        guard let wire = CutText.encode(text, isApple: connection.isAppleRemoteDesktop) else { return false }
+        connection.sendCutText(wire)
+        return true
+    }
+
+    @MainActor private func received(cutText: String) {
+        guard !hasEnded else { return }
+        delegate?.session(
+            self,
+            didReceiveClipboard: CutText.decode(cutText, isApple: connection.isAppleRemoteDesktop)
+        )
+    }
+
+    @MainActor fileprivate func changed(to state: VNCConnection.ConnectionState) {
+        // The library can still report "connected" when the handshake finishes
+        // while it is being told to disconnect.
+        guard !hasEnded else { return }
+        switch state.status {
+        case .connecting:
+            delegate?.session(self, didChange: .connecting)
+        case .connected:
+            delegate?.session(self, didChange: .connected)
+        case .disconnecting:
+            break
+        case .disconnected:
+            hasEnded = true
+            let failure = isDisconnecting ? nil : state.error.flatMap(Self.failure)
+            delegate?.session(self, didChange: .disconnected(failure))
+        }
+    }
+
+    /// - Returns: nil if the user gave up in the credential prompt.
+    static func failure(_ error: Error) -> RemoteSessionFailure? {
+        let detail = error.localizedDescription
+        switch error {
+        case VNCError.authentication(.noAuthenticationDataProvided):
+            return nil
+        case VNCError.authentication(.securityHandshakingFailed):
+            return RemoteSessionFailure(kind: .authentication, detail: detail)
+        case VNCError.authentication(.clientCouldNotDecideOnSecurityType):
+            return RemoteSessionFailure(
+                kind: .unsupported,
+                detail: "It offers no way to sign in that Wieldesk knows."
+            )
+        case VNCError.authentication, VNCError.protocol:
+            return RemoteSessionFailure(kind: .unsupported, detail: detail)
+        case VNCError.connection(.failed(let underlying?)):
+            return failure(underlying)
+        case VNCError.connection(.closedDuringHandshake(_, let underlying?)):
+            return failure(underlying)
+        case NWError.posix(let code):
+            return RemoteSessionFailure(kind: RemoteSessionFailure.kind(posixCode: code.rawValue), detail: detail)
+        case NWError.dns(let code):
+            return RemoteSessionFailure(kind: RemoteSessionFailure.kind(dnsCode: code), detail: detail)
+        default:
+            return RemoteSessionFailure(kind: .closed, detail: detail)
+        }
+    }
+}
+
+/// RFB says ISO Latin-1. Apple's server puts the bytes on the clipboard as
+/// "traditional Mac text" instead, which is Mac OS Roman.
+enum CutText {
+    /// - Returns: a text whose Latin-1 bytes are the ones to send, or nil if
+    ///   `text` has characters the server cannot take.
+    static func encode(_ text: String, isApple: Bool) -> String? {
+        guard isApple else { return text.canBeConverted(to: .isoLatin1) ? text : nil }
+        return text.data(using: .macOSRoman).flatMap { String(data: $0, encoding: .isoLatin1) }
+    }
+
+    static func decode(_ text: String, isApple: Bool) -> String {
+        guard isApple, let bytes = text.data(using: .isoLatin1) else { return text }
+        return String(data: bytes, encoding: .macOSRoman) ?? text
+    }
+}
+
+private extension RemoteMouseButton {
+    var vnc: VNCMouseButton {
+        switch self {
+        case .left: .left
+        case .middle: .middle
+        case .right: .right
+        }
+    }
+}
+
+/// Keeps RoyalVNCKit's types out of the public interface, and brings its calls,
+/// which come on arbitrary threads, to the main one.
+private final class Events: VNCConnectionDelegate {
+    weak var session: VNCSession?
+
+    private let lock = NSLock()
+    private var current: Screen?
+
+    private func onMain(_ body: @escaping @MainActor (VNCSession) -> Void) {
+        DispatchQueue.main.async { [weak session] in
+            guard let session else { return }
+            MainActor.assumeIsolated { body(session) }
+        }
+    }
+
+    func connection(_ connection: VNCConnection, stateDidChange connectionState: VNCConnection.ConnectionState) {
+        onMain { $0.changed(to: connectionState) }
+    }
+
+    func connection(
+        _ connection: VNCConnection,
+        credentialFor authenticationType: VNCAuthenticationType,
+        completion: @escaping (VNCCredential?) -> Void
+    ) {
+        DispatchQueue.main.async { [weak session] in
+            MainActor.assumeIsolated {
+                guard let session, let delegate = session.delegate else { return completion(nil) }
+                let needsUsername = authenticationType.requiresUsername
+                delegate.session(session, needsCredentialWithUsername: needsUsername) { credential in
+                    completion(credential.map { Self.credential($0, needsUsername: needsUsername) })
+                }
+            }
+        }
+    }
+
+    private static func credential(_ credential: RemoteCredential, needsUsername: Bool) -> VNCCredential {
+        needsUsername
+            ? VNCUsernamePasswordCredential(username: credential.username, password: credential.password)
+            : VNCPasswordCredential(password: credential.password)
+    }
+
+    func connection(_ connection: VNCConnection, didCreateFramebuffer framebuffer: VNCFramebuffer) {
+        replaced(framebuffer)
+    }
+
+    func connection(_ connection: VNCConnection, didResizeFramebuffer framebuffer: VNCFramebuffer) {
+        replaced(framebuffer)
+    }
+
+    private func replaced(_ framebuffer: VNCFramebuffer) {
+        let screen = Screen(framebuffer)
+        lock.withLock { current = screen }
+        onMain { $0.delegate?.session($0, didReplace: screen) }
+    }
+
+    func connection(
+        _ connection: VNCConnection,
+        didUpdateFramebuffer framebuffer: VNCFramebuffer,
+        x: UInt16, y: UInt16, width: UInt16, height: UInt16
+    ) {
+        guard let session, let screen = lock.withLock({ current }), screen.framebuffer === framebuffer else { return }
+        let rect = CGRect(x: Int(x), y: Int(y), width: Int(width), height: Int(height))
+        session.delegate?.session(session, didUpdate: rect, of: screen)
+    }
+
+    func connection(_ connection: VNCConnection, didUpdateCursor cursor: VNCCursor) {
+        let image = cursor.isEmpty ? nil : cursor.cgImage
+        let converted = image.map { RemoteCursor(image: $0, hotSpot: cursor.cgHotspot) }
+        onMain { $0.delegate?.session($0, didChange: converted) }
+    }
+}
+
+private final class Screen: RemoteFramebuffer {
+    let framebuffer: VNCFramebuffer
+
+    init(_ framebuffer: VNCFramebuffer) {
+        self.framebuffer = framebuffer
+    }
+
+    var width: Int { Int(framebuffer.size.width) }
+    var height: Int { Int(framebuffer.size.height) }
+
+    func read(_ body: (UnsafeRawPointer, Int) -> Void) {
+        framebuffer.allocator.lockReadOnly()
+        body(framebuffer.surfaceAddress, width * 4)
+        framebuffer.allocator.unlockReadOnly()
+    }
+}
+
+/// Without the library's debug messages, which name every key that is sent.
+private final class SessionLogger: VNCLogger {
+    private let logger = Logger(subsystem: "com.ytyng.wieldesk", category: "vnc")
+    var isDebugLoggingEnabled = false
+
+    func logDebug(_ message: @autoclosure () -> String) {}
+    func logInfo(_ message: String) { logger.info("\(message, privacy: .public)") }
+    func logWarning(_ message: String) { logger.warning("\(message, privacy: .public)") }
+    func logError(_ message: String) { logger.error("\(message, privacy: .public)") }
+}

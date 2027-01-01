@@ -4,4 +4,25 @@ Native macOS remote desktop client (Swift, AppKit, SwiftPM).
 
 - Everything in this repository is written in English: code, comments, UI, commits, pull requests.
 - Protocol code stays behind a protocol-neutral session interface. The UI and the keyboard capture must not depend on VNC types, because RDP and others will be added.
-- Settings live in `~/.config/wieldesk/config.yaml`. Passwords never go there; they belong in the Keychain.
+- Settings live in `~/.config/wieldesk/config.yaml`. Passwords never go there; they belong in the Keychain, or in the YAML of `config_override_command` (1Password), which is only ever held in memory. Errors about that YAML or its commands must not show its text.
+
+## Structure
+
+- `Sources/WieldeskCore`: the session interface and all decision logic (when to capture, which keys are held, geometry, configuration). No AppKit, no protocol library. New logic goes here, with tests.
+- `Sources/WieldeskVNC`: the VNC session, the only code that knows RoyalVNCKit.
+- `Sources/WieldeskApp`: windows, the event tap, the remote view. `Sessions.swift` is the only file that names a protocol's module.
+- `Vendor/royalvnc`: RoyalVNCKit with patches. Read `PATCHES.md` before changing it, and mark changes with `Wieldesk patch`.
+
+## Keys
+
+- `KeyCapture` is the only sender of key events. While the tap runs, the window's own key events are ignored; without the tap they are the fallback, through the same `KeyTracker`.
+- The tap callback runs on its own thread. Nothing in it may wait for the main thread: macOS turns off a slow tap.
+- Every path that ends the capture must release the held keys on the remote computer.
+- The app never logs keys, clipboard text or credentials. Only `scripts/fake-server.py` prints the keys it gets: that is its purpose.
+
+## Commands
+
+- `scripts/make-app.sh` builds `dist/Wieldesk.app`.
+- `swift test -c release -Xswiftc -enable-testing` runs the tests.
+- After changing a dependency: pin it exactly, update the lists in `scripts/generate-third-party-notices.sh` and `vendor-licenses/`, and run that script.
+- `scripts/smoke-test.sh` is for the test workflow. It starts the app with a configuration file of its own.
