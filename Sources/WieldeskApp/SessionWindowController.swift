@@ -90,7 +90,10 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
         window.center()
         window.makeFirstResponder(remoteView)
         connectViews()
-        window.onToggleFullScreen = { [weak self] in self?.fullScreen.toggle() }
+        window.onToggleFullScreen = { [weak self] in
+            self?.fullScreen.toggle()
+            self?.updateDock()
+        }
         observe()
         observeShortcut()
     }
@@ -382,11 +385,20 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
     }
 
     func session(_ session: RemoteSession, didReceiveClipboard text: String) {
-        guard session === self.session else { return }
-        // A text copied just before leaving the window still counts. After that
-        // the clipboard is the local user's again.
-        guard captureState.sendsKeys || activeUntil.timeIntervalSinceNow > -2 else { return }
+        guard session === self.session, sharesClipboard else { return }
         clipboard.receive(text)
+    }
+
+    func sessionDidRefuseClipboard(_ session: RemoteSession) {
+        guard session === self.session, sharesClipboard else { return }
+        show(note: "The remote clipboard was not taken: the text is too large.")
+    }
+
+    /// A text copied just before leaving the window still counts: a Mac looks at
+    /// its pasteboard only every 1.5 seconds. After that, or once something was
+    /// copied here, the clipboard is the local user's again.
+    private var sharesClipboard: Bool {
+        captureState.sendsKeys || (activeUntil.timeIntervalSinceNow > -4 && !clipboard.hasNews)
     }
 
     // MARK: Keyboard
@@ -444,16 +456,33 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
             state = CaptureState(conditions)
             _ = capture?.apply(state)
         }
-        if state.sendsKeys, let session, !clipboard.send(to: session) {
-            show(note: "The clipboard was not sent: it has characters this protocol cannot carry.")
+        if state.sendsKeys, let session {
+            switch clipboard.send(to: session) {
+            case .unsupportedCharacters:
+                show(note: "The clipboard was not sent: it has characters this protocol cannot carry.")
+            case .tooLarge:
+                show(note: "The clipboard was not sent: the text is too large.")
+            case .sent, nil:
+                break
+            }
         }
         if !state.sendsKeys, captureState.sendsKeys {
             activeUntil = Date()
             remoteView.releaseButtons()
         }
+        if state != captureState {
+            logger.notice("keys: \(String(describing: state), privacy: .public)")
+        }
         captureState = state
+        updateDock()
         showStatus()
         updateTimer()
+    }
+
+    private func updateDock() {
+        LocalDock.setHidden(
+            DockPolicy.hidesDock(captureState, fullScreen: fullScreen, isAutoHiding: LocalDock.isAutoHiding), for: self
+        )
     }
 
     private func showStatus() {
@@ -485,6 +514,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
 
     func windowWillEnterFullScreen(_ notification: Notification) {
         fullScreen.move(to: .entering)
+        updateDock()
         layOut()
     }
 
@@ -654,6 +684,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
         observers = []
         shortcutMonitor.map(NSEvent.removeMonitor)
         shortcutMonitor = nil
+        LocalDock.setHidden(false, for: self)
         // Stops the view's display link, which holds on to the view.
         window?.contentView = nil
         onClose(self)

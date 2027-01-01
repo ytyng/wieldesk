@@ -12,11 +12,14 @@ public final class VNCSession: RemoteSession {
 
     private let connection: VNCConnection
     private let events = Events()
+    private let pasteboard: ApplePasteboard
+    /// What the Mac would send back as news.
+    @MainActor private var sentText: String?
     @MainActor private var hasEnded = false
     @MainActor private var isDisconnecting = false
 
     public init(host: String, port: Int) {
-        connection = VNCConnection(
+        let connection = VNCConnection(
             settings: VNCConnection.Settings(
                 isDebugLoggingEnabled: false,
                 hostname: host,
@@ -33,8 +36,20 @@ public final class VNCSession: RemoteSession {
             ),
             logger: SessionLogger()
         )
+        self.connection = connection
+        pasteboard = ApplePasteboard(
+            send: { [weak connection] in connection?.sendForeignMessage($0) },
+            receive: { [weak events] received in events?.onMain { $0.received(received) } }
+        )
         events.session = self
         connection.delegate = events
+        connection.foreignMessageHandler = { [weak connection, pasteboard] type, reader in
+            guard connection?.isAppleRemoteDesktop == true else { return false }
+            return try await pasteboard.handle(type: type, reader)
+        }
+        events.onConnected = { [weak connection, pasteboard] in
+            if connection?.isAppleRemoteDesktop == true { pasteboard.start() }
+        }
         connection.onServerCutText = { [weak self] text in
             DispatchQueue.main.async { self?.received(cutText: text) }
         }
@@ -91,18 +106,38 @@ public final class VNCSession: RemoteSession {
         }
     }
 
-    @MainActor public func sendClipboard(_ text: String) -> Bool {
-        guard let wire = CutText.encode(text, isApple: connection.isAppleRemoteDesktop) else { return false }
-        connection.sendCutText(wire)
-        return true
+    @MainActor public func sendClipboard(_ text: String) -> RemoteClipboardResult {
+        guard connection.isAppleRemoteDesktop else {
+            // All the protocol allows.
+            guard text.canBeConverted(to: .isoLatin1) else { return .unsupportedCharacters }
+            connection.sendCutText(text)
+            return .sent
+        }
+        guard let message = ApplePasteboard.message(text: text) else { return .tooLarge }
+        sentText = text
+        connection.sendForeignMessage(message)
+        return .sent
     }
 
     @MainActor private func received(cutText: String) {
+        guard !hasEnded, !connection.isAppleRemoteDesktop else { return }
+        delegate?.session(self, didReceiveClipboard: cutText)
+    }
+
+    @MainActor private func received(_ received: ApplePasteboard.Received) {
         guard !hasEnded else { return }
-        delegate?.session(
-            self,
-            didReceiveClipboard: CutText.decode(cutText, isApple: connection.isAppleRemoteDesktop)
-        )
+        switch received {
+        case .text(let text):
+            // Taking it would replace the local clipboard, which may hold more
+            // than text, with the bare text that was sent from it.
+            let isEcho = text == sentText
+            guard !isEcho else { return }
+            sentText = nil
+            delegate?.session(self, didReceiveClipboard: text)
+        case .tooLarge:
+            sentText = nil
+            delegate?.sessionDidRefuseClipboard(self)
+        }
     }
 
     @MainActor fileprivate func changed(to state: VNCConnection.ConnectionState) {
@@ -152,22 +187,6 @@ public final class VNCSession: RemoteSession {
     }
 }
 
-/// RFB says ISO Latin-1. Apple's server puts the bytes on the clipboard as
-/// "traditional Mac text" instead, which is Mac OS Roman.
-enum CutText {
-    /// - Returns: a text whose Latin-1 bytes are the ones to send, or nil if
-    ///   `text` has characters the server cannot take.
-    static func encode(_ text: String, isApple: Bool) -> String? {
-        guard isApple else { return text.canBeConverted(to: .isoLatin1) ? text : nil }
-        return text.data(using: .macOSRoman).flatMap { String(data: $0, encoding: .isoLatin1) }
-    }
-
-    static func decode(_ text: String, isApple: Bool) -> String {
-        guard isApple, let bytes = text.data(using: .isoLatin1) else { return text }
-        return String(data: bytes, encoding: .macOSRoman) ?? text
-    }
-}
-
 private extension RemoteMouseButton {
     var vnc: VNCMouseButton {
         switch self {
@@ -182,11 +201,13 @@ private extension RemoteMouseButton {
 /// which come on arbitrary threads, to the main one.
 private final class Events: VNCConnectionDelegate {
     weak var session: VNCSession?
+    /// Called on the connection's thread, before any input can be sent.
+    var onConnected: (() -> Void)?
 
     private let lock = NSLock()
     private var current: Screen?
 
-    private func onMain(_ body: @escaping @MainActor (VNCSession) -> Void) {
+    func onMain(_ body: @escaping @MainActor (VNCSession) -> Void) {
         DispatchQueue.main.async { [weak session] in
             guard let session else { return }
             MainActor.assumeIsolated { body(session) }
@@ -194,6 +215,7 @@ private final class Events: VNCConnectionDelegate {
     }
 
     func connection(_ connection: VNCConnection, stateDidChange connectionState: VNCConnection.ConnectionState) {
+        if connectionState.status == .connected { onConnected?() }
         onMain { $0.changed(to: connectionState) }
     }
 

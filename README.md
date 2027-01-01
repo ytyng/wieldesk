@@ -48,8 +48,13 @@ The line above the remote screen always says where your keys go:
 send them again.
 Held keys are let go on the remote computer when you release them or leave the window.
 
-Text on the clipboard is shared in both directions while the session window is active. Text that a
-password manager marks as concealed is not sent.
+Text on the clipboard is shared in both directions while the session window is active, in any language
+if the remote computer is a Mac. Text that a password manager marks as concealed is not sent, and not
+taken from a Mac either.
+
+If your Dock hides automatically, it stays away while all keys go to the remote computer, so that the
+pointer reaches the remote Dock at the edge. It comes back when you release the keys or leave the window.
+A Dock that is always visible is left alone, except in full screen.
 
 ### Full screen
 
@@ -156,10 +161,12 @@ refused if it has one.
 - **Media keys** (volume, brightness, playback) are held back from the local Mac, but VNC has no way
   to send them. The same is true of the fn/Globe key.
 - macOS handles a few things itself, such as the power button and Touch ID.
-- **Clipboard**: text only, and VNC carries only Western European characters. Wieldesk says so when it
-  could not send a text. Files and images are not shared.
-- VNC encrypts at most the password, not the screen or the keys, and does not prove which computer
-  answers. Across networks you do not trust, use a VPN or an SSH tunnel.
+- **Clipboard**: text only, no files or images, and up to 4 MB. With a Mac it goes through Apple's own
+  messages, which Apple does not document: a macOS update can break it. A text copied on the Mac takes up to
+  two seconds to arrive, because the Mac looks at its clipboard only every 1.5 seconds. Other VNC servers
+  take only Western European characters. Wieldesk says so when it could not send a text.
+- VNC encrypts at most the password, not the screen, the keys or the clipboard, and does not prove which
+  computer answers. Across networks you do not trust, use a VPN or an SSH tunnel.
 - UltraVNC's MS-Logon is not supported, because its encryption is too weak for an account's password.
 - VNC servers that only speak version 3.3 of the protocol are not supported.
 - No sound, no choice of display, no file transfer.

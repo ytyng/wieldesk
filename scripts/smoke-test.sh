@@ -51,11 +51,95 @@ run session --connect "fake server"
 cat "$OUT/server.log"
 grep -q "screen sent" "$OUT/server.log" || { echo "Error: the app never asked for the screen." >&2; exit 1; }
 
+point() { # x y, in points from the top left
+  osascript -l JavaScript - "$1" "$2" <<'JS'
+ObjC.import('CoreGraphics')
+function run([x, y]) {
+  // In steps: the menu bar reacts to a pointer that arrives, not one that is there.
+  for (const offset of [60, 30, 10, 3, 0]) {
+    const to = { x: +x, y: +y < 100 ? +y + offset : +y - offset }
+    $.CGWarpMouseCursorPosition(to)
+    $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventMouseMoved, to, 0))
+    delay(0.1)
+  }
+}
+JS
+}
+
+press_release_shortcut() {
+  osascript -l JavaScript <<'JS'
+ObjC.import('CoreGraphics')
+const keys = [[59, 0x40001], [58, 0x80020], [55, 0x100008], [53, 0]]
+let flags = 0
+function post(code, isDown) {
+  const event = $.CGEventCreateKeyboardEvent(null, code, isDown)
+  $.CGEventSetFlags(event, flags)
+  $.CGEventPost($.kCGHIDEventTap, event)
+  delay(0.03)
+}
+for (const [code, flag] of keys) { flags |= flag; post(code, true) }
+for (const [code, flag] of keys.reverse()) { flags &= ~flag; post(code, false) }
+JS
+}
+
+failed=0
+
+# A Dock that hides automatically, as many people have it.
+defaults write com.apple.dock autohide -bool true
+defaults write com.apple.dock autohide-delay -float 0
+killall Dock
+sleep 3
+size=$(sips -g pixelWidth -g pixelHeight "$OUT/list.png" | awk '/pixel/ { print $2 }' | paste -sd x -)
+width=${size%x*}
+height=${size#*x}
+echo "display: $size"
+
+# Whether the Dock slides out when the pointer comes to the edge.
+dock_comes_out() { # name
+  local place
+  for place in away edge; do
+    if [ "$place" = away ]; then point $((width / 2)) $((height / 2)); else point $((width / 2)) $((height - 1)); fi
+    sleep 2
+    screencapture -x "$OUT/dock-$1-$place.png"
+    sips -s format bmp "$OUT/dock-$1-$place.png" --out "$OUT/dock-$place.bmp" > /dev/null
+  done
+  local changed
+  changed=$(python3 scripts/compare-pictures.py "$OUT/dock-away.bmp" "$OUT/dock-edge.bmp" 60)
+  echo "Dock, $1: $changed pixels changed at the bottom"
+  [ "$changed" -gt 3000 ]
+}
+
+capture_state() {
+  log show --last 1m --style compact --predicate 'subsystem == "com.ytyng.wieldesk"' | sed -n 's/.*keys: //p' | tail -n 1
+}
+
+dock_comes_out without-a-session || { echo "Error: the Dock does not come out at all, so this proves nothing." >&2; exit 1; }
+
+# Started from here and not through open, the app may use this shell's
+# permission to control the Mac, if it has one. Then open makes it active.
+dist/Wieldesk.app/Contents/MacOS/wieldesk --connect "fake server" 2> "$OUT/dock.log" &
+app=$!
+started+=("$app")
+sleep 3
+open "$PWD/dist/Wieldesk.app"
+sleep 2
+state=$(capture_state)
+echo "keys in a normal window: $state"
+if [ "$state" = captured ]; then
+  ! dock_comes_out captured || { echo "Error: the Dock came out while the keys are captured." >&2; failed=1; }
+  press_release_shortcut
+  sleep 1
+  echo "keys after the shortcut: $(capture_state)"
+else
+  echo "::warning::No permission here: the Dock was not tried while the keys are captured."
+fi
+dock_comes_out released || { echo "Error: the Dock stays away while the keys are not captured." >&2; failed=1; }
+kill "$app"
+wait "$app" 2>/dev/null || true
+
 # Full screen with a remote screen of the size of this one: every pixel must
 # arrive as it is, also with the pointer at the edges where the local menu bar
 # and Dock would come out.
-size=$(sips -g pixelWidth -g pixelHeight "$OUT/list.png" | awk '/pixel/ { print $2 }' | paste -sd x -)
-echo "display: $size"
 python3 scripts/fake-server.py 5998 "$size" > "$OUT/checkerboard.log" &
 server=$!
 started+=("$server")
@@ -90,40 +174,6 @@ must_have_left() { # name
   fi
 }
 
-press_release_shortcut() {
-  osascript -l JavaScript <<'JS'
-ObjC.import('CoreGraphics')
-const keys = [[59, 0x40001], [58, 0x80020], [55, 0x100008], [53, 0]]
-let flags = 0
-function post(code, isDown) {
-  const event = $.CGEventCreateKeyboardEvent(null, code, isDown)
-  $.CGEventSetFlags(event, flags)
-  $.CGEventPost($.kCGHIDEventTap, event)
-  delay(0.03)
-}
-for (const [code, flag] of keys) { flags |= flag; post(code, true) }
-for (const [code, flag] of keys.reverse()) { flags &= ~flag; post(code, false) }
-JS
-}
-
-point() { # x y, in points from the top left
-  osascript -l JavaScript - "$1" "$2" <<'JS'
-ObjC.import('CoreGraphics')
-function run([x, y]) {
-  // In steps: the menu bar reacts to a pointer that arrives, not one that is there.
-  for (const offset of [60, 30, 10, 3, 0]) {
-    const to = { x: +x, y: +y < 100 ? +y + offset : +y - offset }
-    $.CGWarpMouseCursorPosition(to)
-    $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventMouseMoved, to, 0))
-    delay(0.1)
-  }
-}
-JS
-}
-
-failed=0
-width=${size%x*}
-height=${size#*x}
 start_full_screen
 sleep 4
 screencapture -x "$OUT/full-screen-hint.png"

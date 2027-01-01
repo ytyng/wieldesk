@@ -14,14 +14,17 @@ final class Clipboard {
         .init("org.nspasteboard.ConcealedType"), .init("org.nspasteboard.TransientType")
     ]
 
-    /// - Returns: false if there is a new text, but the session cannot carry it.
-    func send(to session: RemoteSession) -> Bool {
-        guard pasteboard.changeCount != sharedChange else { return true }
+    /// - Returns: nil if there is no new text to send.
+    func send(to session: RemoteSession) -> RemoteClipboardResult? {
+        guard pasteboard.changeCount != sharedChange else { return nil }
         sharedChange = pasteboard.changeCount
         guard pasteboard.availableType(from: Self.privateTypes) == nil,
-              let text = pasteboard.string(forType: .string), !text.isEmpty else { return true }
+              let text = pasteboard.string(forType: .string), !text.isEmpty else { return nil }
         return session.sendClipboard(text)
     }
+
+    /// Whether something was copied here that the session does not have.
+    var hasNews: Bool { pasteboard.changeCount != sharedChange }
 
     func receive(_ text: String) {
         pasteboard.clearContents()

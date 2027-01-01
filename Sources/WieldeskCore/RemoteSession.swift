@@ -94,6 +94,13 @@ public enum RemoteSessionState: Equatable, Sendable {
     case disconnected(RemoteSessionFailure?)
 }
 
+public enum RemoteClipboardResult: Equatable, Sendable {
+    case sent
+    /// The protocol cannot carry them.
+    case unsupportedCharacters
+    case tooLarge
+}
+
 /// One connection to a remote computer, whatever the protocol.
 public protocol RemoteSession: AnyObject {
     /// Set it before connecting, and not again.
@@ -106,8 +113,7 @@ public protocol RemoteSession: AnyObject {
     /// Callable from any thread; events arrive in the order of the calls.
     func send(_ event: RemoteKeyEvent)
     @MainActor func send(_ event: RemotePointerEvent)
-    /// - Returns: false if the protocol cannot carry the text.
-    @MainActor func sendClipboard(_ text: String) -> Bool
+    @MainActor func sendClipboard(_ text: String) -> RemoteClipboardResult
 }
 
 public protocol RemoteSessionDelegate: AnyObject {
@@ -123,6 +129,8 @@ public protocol RemoteSessionDelegate: AnyObject {
     /// Nil for the standard arrow.
     @MainActor func session(_ session: RemoteSession, didChange cursor: RemoteCursor?)
     @MainActor func session(_ session: RemoteSession, didReceiveClipboard text: String)
+    /// The remote clipboard has a text that is too large to take.
+    @MainActor func sessionDidRefuseClipboard(_ session: RemoteSession)
     /// Called on any thread, often: pixels in `rect` changed.
     func session(_ session: RemoteSession, didUpdate rect: CGRect, of framebuffer: RemoteFramebuffer)
 }
