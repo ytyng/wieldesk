@@ -23,7 +23,7 @@ open dist/Wieldesk.app
 To connect right away, give the name of a saved connection or an address:
 
 ```sh
-dist/Wieldesk.app/Contents/MacOS/wieldesk --connect computer.local
+open dist/Wieldesk.app --args --connect computer.local
 ```
 
 `scripts/local-deploy.sh` signs the app with Developer ID, notarizes it and installs it in
