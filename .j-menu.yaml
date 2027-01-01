@@ -8,7 +8,8 @@ menu:
     shell: scripts/make-app.sh && open dist/Wieldesk.app
 
   - title: Test
-    shell: swift test
+    help: Optimized like in CI, because a debug build takes minutes for the 4096-bit keys.
+    shell: swift test -c release -Xswiftc -enable-testing
 
   - title: Show the log
     shell: log stream --level debug --style compact --predicate 'subsystem == "com.ytyng.wieldesk"'

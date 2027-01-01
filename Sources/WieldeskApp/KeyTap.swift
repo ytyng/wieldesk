@@ -18,8 +18,7 @@ final class KeyTap: @unchecked Sendable {
     private var port: CFMachPort?
     private var source: CFRunLoopSource?
 
-    /// - Returns: nil if macOS refuses, as it does without the Accessibility
-    ///   permission.
+    /// - Returns: nil if macOS refuses, as it does without the permission.
     init?(handler: @escaping (Input) -> Bool) {
         self.handler = handler
         let types: [CGEventType] = [.keyDown, .keyUp, .flagsChanged, Self.systemDefined]

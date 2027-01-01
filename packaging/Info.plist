@@ -5,7 +5,7 @@
   version placeholder replaced by the contents of VERSION, and the build time
   placeholder by Unix seconds.
 
-  The Accessibility and Local Network permissions are granted to this bundle
+  The permissions to control the Mac and to use the local network are granted to this bundle
   identifier and the code signature, so keep CFBundleIdentifier stable.
 -->
 <plist version="1.0">

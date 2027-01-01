@@ -8,9 +8,9 @@
 #   WIELDESK_SIGNING_IDENTITY="Developer ID Application: ..." scripts/make-app.sh
 #
 # Without WIELDESK_SIGNING_IDENTITY the bundle is signed ad hoc. An ad-hoc
-# signature changes with every build, so macOS forgets the Accessibility
-# permission after rebuilding: remove the old Wieldesk entry in System
-# Settings > Privacy & Security > Accessibility and add the new build.
+# signature changes with every build, so macOS forgets the permission
+# to control the Mac after rebuilding: remove the old Wieldesk entry in System
+# Settings > Privacy & Security (see README, Permissions) and add the new build.
 # With an identity it is signed as notarization requires.
 set -euo pipefail
 

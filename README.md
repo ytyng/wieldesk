@@ -26,6 +26,8 @@ To connect right away, give the name of a saved connection or an address:
 open dist/Wieldesk.app --args --connect computer.local
 ```
 
+Add `--full-screen` to start in full screen.
+
 `scripts/local-deploy.sh` signs the app with Developer ID, notarizes it and installs it in
 `/Applications`. It needs the signing certificate and a notarization profile in the Keychain.
 
@@ -48,11 +50,32 @@ Held keys are let go on the remote computer when you release them or leave the w
 Text on the clipboard is shared in both directions while the session window is active. Text that a
 password manager marks as concealed is not sent.
 
+### Full screen
+
+Control-Command-F, or the green button, shows the remote screen on the whole display, without the
+local menu bar and Dock, even with the pointer at the edge. Other displays stay usable.
+
+**To leave, release the keys with Control-Option-Command-Escape, then press Control-Command-F.** While the
+keys are captured, Control-Command-F goes to the remote computer like every other key. A line over the
+remote screen names both shortcuts at the start, and comes back while keys are not captured. Wieldesk
+leaves full screen by itself when the connection ends.
+
+If the remote screen has as many pixels as the display, or as the window, each remote pixel is exactly
+one pixel of your Mac. Otherwise the picture is scaled to fit. On a display with a camera housing, the
+remote screen starts below it.
+
 ### Permissions
 
-- **Accessibility** is needed to take keys before other apps see them. Press *Allow…* above the
-  remote screen, or open System Settings > Privacy & Security > Accessibility. Wieldesk notices the
-  permission within a second. An app that was built and signed ad hoc loses it with every build.
+- **Control of the Mac** is needed to take keys before other apps see them. Press *Allow…* above the
+  remote screen, which opens the page in System Settings > Privacy & Security:
+  - **macOS 27.3 or later: System & App Protection Override.** Add Wieldesk with *+* and allow it to
+    override the system protections for the entire Mac, not only for chosen apps. The page called
+    Accessibility is for screen readers and similar tools there, and is not the right one. See
+    [Apple's description](https://support.apple.com/en-us/149699).
+  - **Before macOS 27.3: Accessibility.** Turn Wieldesk on, or add it with *+*.
+
+  Wieldesk notices the permission within a second. An app that was built and signed ad hoc loses it with
+  every build.
 - **Local Network** is needed for computers on your network. Without it, connecting fails with "No
   route to host".
 
@@ -144,7 +167,8 @@ refused if it has one.
 
 ```sh
 swift test -c release -Xswiftc -enable-testing
-scripts/fake-server.py 5999    # a VNC server with a test picture
+scripts/fake-server.py 5999              # a VNC server with a test picture
+scripts/fake-server.py 5999 1920x1080    # one with a checkerboard of single pixels
 ```
 
 Tests run optimized because a debug build takes minutes for the 4096-bit key exchange of a Mac.

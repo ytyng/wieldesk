@@ -51,7 +51,8 @@ final class RemoteView: NSView {
     private var geometry: DisplayGeometry {
         DisplayGeometry(
             screen: CGSize(width: framebuffer?.width ?? 0, height: framebuffer?.height ?? 0),
-            view: bounds.size
+            view: bounds.size,
+            backingScale: window?.backingScaleFactor ?? 1
         )
     }
 
@@ -102,6 +103,8 @@ final class RemoteView: NSView {
         CATransaction.setDisableActions(true)
         screenLayer.frame = rect
         screenLayer.contentsScale = backing
+        screenLayer.magnificationFilter = geometry.isPixelForPixel ? .nearest : .linear
+        screenLayer.minificationFilter = geometry.isPixelForPixel ? .nearest : .linear
         CATransaction.commit()
         if let framebuffer, rect.width >= 1, rect.height >= 1 {
             screenLayer.drawableSize = scaler == nil

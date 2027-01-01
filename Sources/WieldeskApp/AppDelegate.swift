@@ -51,12 +51,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             alert.runModal()
             return
         }
-        connect(to: connection)
+        connect(to: connection, inFullScreen: LaunchArguments.wantsFullScreen(CommandLine.arguments))
     }
 
-    private func connect(to connection: Connection) {
+    private func connect(to connection: Connection, inFullScreen: Bool = false) {
         let controller = SessionWindowController(
-            connection: connection, releaseShortcut: store.configuration.releaseShortcut
+            connection: connection,
+            releaseShortcut: store.configuration.releaseShortcut,
+            startsInFullScreen: inFullScreen
         ) { [weak self] closed in
             self?.sessions.removeAll { $0 === closed }
         }

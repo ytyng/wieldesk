@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """A VNC server with a test picture and no password, to try Wieldesk without a second computer.
 
-    scripts/fake-server.py [PORT]     then: wieldesk --connect 127.0.0.1:PORT
+    scripts/fake-server.py [PORT [WIDTHxHEIGHT]]     then: wieldesk --connect 127.0.0.1:PORT
+
+With a size, the picture is a checkerboard of single pixels: any scaling turns it grey.
 
 Serves one client at a time on the loopback interface, and prints every key it receives: do not type a real password into it.
 """
@@ -9,7 +11,13 @@ import socket
 import struct
 import sys
 
-WIDTH, HEIGHT = 1280, 800
+PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 5999
+WIDTH, HEIGHT = map(int, sys.argv[2].split("x")) if len(sys.argv) > 2 else (1280, 800)
+
+
+def checkerboard():
+    row = b"\xff\xff\xff\0\0\0\0\0" * (WIDTH // 2 + 1)
+    return b"".join(row[4 * (y % 2):][:4 * WIDTH] for y in range(HEIGHT))
 
 
 def picture():
@@ -71,8 +79,8 @@ def serve(client, pixels):
 
 
 def main():
-    pixels = picture()
-    with socket.create_server(("127.0.0.1", int(sys.argv[1]) if len(sys.argv) > 1 else 5999)) as server:
+    pixels = checkerboard() if len(sys.argv) > 2 else picture()
+    with socket.create_server(("127.0.0.1", PORT)) as server:
         print(f"listening on {server.getsockname()[1]}", flush=True)
         while True:
             client, _ = server.accept()

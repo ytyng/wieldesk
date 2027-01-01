@@ -52,6 +52,15 @@ public enum CaptureState: Equatable, Sendable {
         }
     }
 
+    /// Whether the user has to know it even where there is no room for a line of
+    /// its own, in full screen.
+    public var needsAttention: Bool {
+        switch self {
+        case .limited, .releasedByUser: true
+        case .captured, .inactive: false
+        }
+    }
+
     /// The tap stays in place under secure input, so that it works again the
     /// moment the other app lets go.
     public var wantsTap: Bool {

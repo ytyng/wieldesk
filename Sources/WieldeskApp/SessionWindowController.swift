@@ -29,6 +29,17 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
     private var hasShownScreen = false
     private var noteEnd = Date.distantPast
 
+    private var startsInFullScreen: Bool
+    /// From the beginning of entering to the end of leaving.
+    private var isFullScreen = false
+    private var isChangingFullScreen = false
+    private var leavesFullScreenNext = false
+    /// A sheet that would come up during the animation.
+    private var delayedPrompt: (() -> Void)?
+    private var windowLayout: [NSLayoutConstraint] = []
+    private var fullScreenLayout: [NSLayoutConstraint] = []
+    private lazy var screenTop = remoteView.topAnchor.constraint(equalTo: remoteView.superview!.topAnchor)
+
     /// What the current attempt signs in with.
     private var credential: RemoteCredential?
     private var isCredentialToBeSaved = false
@@ -41,7 +52,13 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
     private var pendingReply: ((RemoteCredential?) -> Void)?
     private var isPrompting = false
 
-    init(connection: Connection, releaseShortcut: KeyShortcut, onClose: @escaping (SessionWindowController) -> Void) {
+    init(
+        connection: Connection,
+        releaseShortcut: KeyShortcut,
+        startsInFullScreen: Bool,
+        onClose: @escaping (SessionWindowController) -> Void
+    ) {
+        self.startsInFullScreen = startsInFullScreen
         self.connection = connection
         self.releaseShortcut = releaseShortcut
         self.onClose = onClose
@@ -96,11 +113,23 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
         }
-        NSLayoutConstraint.activate([
+        windowLayout = [
             statusBar.topAnchor.constraint(equalTo: content.topAnchor),
             statusBar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             statusBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            remoteView.topAnchor.constraint(equalTo: statusBar.bottomAnchor),
+            remoteView.topAnchor.constraint(equalTo: statusBar.bottomAnchor)
+        ]
+        let narrow = statusBar.widthAnchor.constraint(equalToConstant: 0)
+        narrow.priority = .init(1)
+        fullScreenLayout = [
+            screenTop,
+            // Below the remote menu bar.
+            statusBar.topAnchor.constraint(equalTo: remoteView.topAnchor, constant: 44),
+            statusBar.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            statusBar.widthAnchor.constraint(lessThanOrEqualTo: content.widthAnchor, constant: -40),
+            narrow
+        ]
+        NSLayoutConstraint.activate(windowLayout + [
             remoteView.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             remoteView.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             remoteView.bottomAnchor.constraint(equalTo: content.bottomAnchor),
@@ -129,9 +158,8 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
                 // first time, so the settings are opened here as well.
                 let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
                 _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
-                let settings = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
-                if let url = URL(string: settings), !NSWorkspace.shared.open(url) {
-                    logger.error("the Accessibility settings did not open")
+                if let url = URL(string: CapturePermission.settingsAddress), !NSWorkspace.shared.open(url) {
+                    logger.error("the settings did not open")
                 }
             case .tryAgain:
                 conditions.hasTapFailed = false
@@ -201,6 +229,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
             refresh()
             self.session = nil
             capture = nil
+            leaveFullScreen()
             // Too late for the server, but the library waits for an answer.
             pendingReply?(nil)
             pendingReply = nil
@@ -250,8 +279,17 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
     }
 
     private func prompt(message: String?) {
-        guard let window, !isPrompting else { return }
+        guard !isPrompting else { return }
         isPrompting = true
+        if isChangingFullScreen {
+            delayedPrompt = { [weak self] in self?.showPrompt(message: message) }
+        } else {
+            showPrompt(message: message)
+        }
+    }
+
+    private func showPrompt(message: String?) {
+        guard let window else { return }
         Forms.askForCredential(
             on: window,
             connection: connection,
@@ -299,9 +337,16 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
     func session(_ session: RemoteSession, didReplace framebuffer: RemoteFramebuffer) {
         guard session === self.session else { return }
         remoteView.show(framebuffer)
-        guard !hasShownScreen, let window, !window.styleMask.contains(.fullScreen) else { return }
+        fitWindow(to: framebuffer)
+        guard startsInFullScreen else { return }
+        startsInFullScreen = false
+        if !isFullScreen { window?.toggleFullScreen(nil) }
+    }
+
+    /// Only for the first screen: after that the size is the user's choice.
+    private func fitWindow(to framebuffer: RemoteFramebuffer) {
+        guard !hasShownScreen, !isFullScreen, let window, let screen = window.screen ?? NSScreen.main else { return }
         hasShownScreen = true
-        guard let screen = window.screen ?? NSScreen.main else { return }
         let barHeight = statusBar.fittingSize.height
         let available = window.contentRect(forFrameRect: screen.visibleFrame).size
         var size = DisplayGeometry.initialSize(
@@ -363,16 +408,124 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
             remoteView.releaseButtons()
         }
         captureState = state
-        if noteEnd < Date() {
-            statusBar.show(state, name: connection.name, shortcut: releaseShortcut)
-        }
-        statusBar.isHidden = false
+        showStatus()
         updateTimer()
     }
 
+    private func showStatus() {
+        let hasNote = noteEnd > Date()
+        if !hasNote { statusBar.show(captureState, name: connection.name, shortcut: releaseShortcut) }
+        statusBar.setVisible(!isFullScreen || (conditions.isConnected && (hasNote || captureState.needsAttention)))
+    }
+
     private func show(note: String) {
-        noteEnd = Date(timeIntervalSinceNow: 5)
+        let duration: TimeInterval = 5
+        noteEnd = Date(timeIntervalSinceNow: duration)
         statusBar.showNote(note)
+        statusBar.setVisible(true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.1) { [weak self] in
+            self?.showStatus()
+        }
+    }
+
+    // MARK: Full screen
+
+    /// The remote computer has a menu bar and a Dock of its own at the edges, so
+    /// the local ones must not come out. Without a menu bar that slides in, the
+    /// title bar stays away as well.
+    func window(
+        _ window: NSWindow, willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions
+    ) -> NSApplication.PresentationOptions {
+        [.fullScreen, .hideMenuBar, .hideDock]
+    }
+
+    func windowWillEnterFullScreen(_ notification: Notification) {
+        isChangingFullScreen = true
+        setFullScreenLayout(true)
+    }
+
+    func windowDidEnterFullScreen(_ notification: Notification) {
+        updateScreenTop()
+        if leavesFullScreenNext {
+            // Not from within this call, where AppKit may ignore it.
+            DispatchQueue.main.async { [self] in
+                isChangingFullScreen = false
+                leaveFullScreen()
+                if !isChangingFullScreen { finishFullScreenChange() }
+            }
+            return
+        }
+        finishFullScreenChange()
+        // The window may have lost the keyboard on the way, or never got it back.
+        if NSApp.isActive { window?.makeKeyAndOrderFront(nil) }
+        window?.makeFirstResponder(remoteView)
+        returned()
+        refresh()
+        guard conditions.isConnected else { return }
+        show(note: "\(releaseShortcut.symbols) releases the keys. After that, ⌃⌘F leaves full screen.")
+    }
+
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) {
+        leavesFullScreenNext = false
+        setFullScreenLayout(false)
+        finishFullScreenChange()
+        refresh()
+    }
+
+    func windowWillExitFullScreen(_ notification: Notification) {
+        isChangingFullScreen = true
+    }
+
+    func windowDidExitFullScreen(_ notification: Notification) {
+        leavesFullScreenNext = false
+        setFullScreenLayout(false)
+        finishFullScreenChange()
+        window?.makeFirstResponder(remoteView)
+        refresh()
+    }
+
+    func windowDidFailToExitFullScreen(_ window: NSWindow) {
+        finishFullScreenChange()
+        refresh()
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        updateScreenTop()
+    }
+
+    func windowDidChangeScreen(_ notification: Notification) {
+        updateScreenTop()
+    }
+
+    private func finishFullScreenChange() {
+        isChangingFullScreen = false
+        let prompt = delayedPrompt
+        delayedPrompt = nil
+        prompt?()
+    }
+
+    /// Without a session there is nothing to show, and the menu bar is needed.
+    private func leaveFullScreen() {
+        guard isFullScreen, let window, window.isVisible else { return }
+        // AppKit ignores the request during the animation.
+        leavesFullScreenNext = isChangingFullScreen
+        if !isChangingFullScreen { window.toggleFullScreen(nil) }
+    }
+
+    private func setFullScreenLayout(_ isFullScreen: Bool) {
+        self.isFullScreen = isFullScreen
+        NSLayoutConstraint.deactivate(isFullScreen ? windowLayout : fullScreenLayout)
+        statusBar.isFloating = isFullScreen
+        NSLayoutConstraint.activate(isFullScreen ? fullScreenLayout : windowLayout)
+        updateScreenTop()
+        showStatus()
+    }
+
+    private func updateScreenTop() {
+        guard isFullScreen, let window, let display = window.screen else { return }
+        screenTop.constant = DisplayGeometry.topInset(
+            windowTop: window.frame.maxY, displayTop: display.frame.maxY, housing: display.safeAreaInsets.top
+        )
     }
 
     /// The permission and secure input change without a notification.
@@ -405,6 +558,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
         on(.default, NSApplication.didResignActiveNotification) { _ in }
         on(.default, NSMenu.didBeginTrackingNotification) { $0.conditions.isMenuOpen = true }
         on(.default, NSMenu.didEndTrackingNotification) { $0.conditions.isMenuOpen = false }
+        on(.default, NSApplication.didChangeScreenParametersNotification) { $0.updateScreenTop() }
         on(workspace, NSWorkspace.sessionDidResignActiveNotification) { $0.conditions.isUserSessionActive = false }
         on(workspace, NSWorkspace.sessionDidBecomeActiveNotification) { $0.conditions.isUserSessionActive = true }
         on(distributed, Notification.Name("com.apple.screenIsLocked")) { $0.conditions.isUserSessionActive = false }
@@ -420,7 +574,8 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
     // MARK: Window
 
     func windowDidBecomeKey(_ notification: Notification) {
-        returned()
+        // Leaving full screen with the keys released keeps them released.
+        if !isChangingFullScreen { returned() }
         refresh()
     }
 

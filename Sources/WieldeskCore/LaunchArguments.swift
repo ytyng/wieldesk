@@ -1,9 +1,13 @@
-/// `wieldesk --connect <name or host[:port]>`
+/// `wieldesk --connect <name or host[:port]> [--full-screen]`
 public enum LaunchArguments {
     /// - Returns: what follows `--connect`, or nil.
     public static func connectTarget(_ arguments: [String]) -> String? {
         guard let index = arguments.firstIndex(of: "--connect"), index + 1 < arguments.count else { return nil }
         return arguments[index + 1]
+    }
+
+    public static func wantsFullScreen(_ arguments: [String]) -> Bool {
+        arguments.contains("--full-screen")
     }
 
     /// The saved connection with that name or address, or a new one.
