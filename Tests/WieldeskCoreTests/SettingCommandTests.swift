@@ -39,6 +39,20 @@ final class SettingCommandTests: XCTestCase {
         XCTAssertEqual(text.components(separatedBy: "hunter2").count, 2, text)
     }
 
+    func testAComplaintThatQuotesTheInputIsNotShown() {
+        func reason(_ script: String) -> String {
+            do {
+                _ = try SettingCommand.run("/bin/sh -c '\(script)'", input: Data("a:\n  password: \"hunter2\"\n".utf8))
+                return "succeeded"
+            } catch {
+                return error.localizedDescription
+            }
+        }
+
+        XCTAssertFalse(reason("cat >&2; exit 1").contains("hunter2"))
+        XCTAssertTrue(reason("echo not signed in >&2; exit 1").hasSuffix("not signed in"))
+    }
+
     func testAMissingProgramIsNamed() {
         XCTAssertTrue(reason("no-such-program-here x").contains("no-such-program-here"))
     }

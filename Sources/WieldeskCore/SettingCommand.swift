@@ -96,9 +96,21 @@ public enum SettingCommand {
         }
         guard status == 0 else {
             let text = String(decoding: complaint.data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            throw SettingCommandError(reason: "This command failed: \(command)\n\(text.suffix(600))")
+            // A tool may complain about its input by quoting it.
+            let quotesInput = input.map { quotes(text, $0) } ?? false
+            let detail = quotesInput ? "Its message is not shown, because it quotes what it was given." : "\(text.suffix(600))"
+            throw SettingCommandError(reason: "This command failed: \(command)\n\(detail)")
         }
         return printed.data
+    }
+
+    /// Whether `message` has a word of a value in `input` in it. The keys before
+    /// a colon are no secret, and neither are words of one or two characters.
+    private static func quotes(_ message: String, _ input: Data) -> Bool {
+        String(decoding: input, as: UTF8.self).split(separator: "\n").contains { line in
+            let value = line.firstIndex(of: ":").map { line[line.index(after: $0)...] } ?? line
+            return value.split(whereSeparator: { " \t\"',".contains($0) }).contains { $0.count > 2 && message.contains($0) }
+        }
     }
 
     /// An app started from the Finder has none of the folders Homebrew uses.
