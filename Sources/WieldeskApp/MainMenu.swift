@@ -61,7 +61,7 @@ enum MainMenu {
             standard("Disconnect", #selector(SessionWindowController.disconnect))
         ])
         _ = submenu("View", [
-            standard("Enter Full Screen", #selector(NSWindow.toggleFullScreen), "f", [.command, .control])
+            standard("Enter Full Screen", #selector(SessionWindowController.toggleRemoteFullScreen), "f", [.command, .control])
         ])
         NSApp.windowsMenu = submenu("Window", [
             own("Connections", #selector(AppDelegate.showConnections), "0"),

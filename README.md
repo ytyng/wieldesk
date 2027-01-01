@@ -54,12 +54,17 @@ taken from a Mac either.
 
 If your Dock hides automatically, it stays away while all keys go to the remote computer, so that the
 pointer reaches the remote Dock at the edge. It comes back when you release the keys or leave the window.
-A Dock that is always visible is left alone, except in full screen.
+This holds for the Dock on every display. A Dock that is always visible is left alone, except in full
+screen.
 
 ### Full screen
 
 Control-Command-F, or the green button, shows the remote screen on the whole display, without the
-local menu bar and Dock, even with the pointer at the edge. Other displays stay usable.
+local menu bar and Dock, even with the pointer at the edge. Other displays stay usable: a click there
+leaves the session, and brings the menu bar and the Dock back on all displays until you return.
+
+This is a window over the whole display, not a Space of its own as in other apps: in macOS's own full
+screen an app cannot keep the Dock away. So Mission Control shows it among the other windows.
 
 **To leave, press Control-Option-Command-Escape**, or the `release_shortcut` you configured. You get the normal
 window back, and the keys stay on your Mac. A line over the remote screen says so at the start, and
@@ -160,6 +165,8 @@ refused if it has one.
   to no one else. Wieldesk shows a warning.
 - **Media keys** (volume, brightness, playback) are held back from the local Mac, but VNC has no way
   to send them. The same is true of the fn/Globe key.
+- While a session is in full screen, or has the keys in a normal window, the local Dock is hidden on all
+  displays; in full screen the menu bar is too. macOS cannot hide them on a single display.
 - macOS handles a few things itself, such as the power button and Touch ID.
 - **Clipboard**: text only, no files or images, and up to 4 MB. With a Mac it goes through Apple's own
   messages, which Apple does not document: a macOS update can break it. A text copied on the Mac takes up to

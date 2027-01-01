@@ -27,8 +27,11 @@ final class Clipboard {
     var hasNews: Bool { pasteboard.changeCount != sharedChange }
 
     func receive(_ text: String) {
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
+        // The local copy may hold more than text.
+        if pasteboard.string(forType: .string) != text {
+            pasteboard.clearContents()
+            pasteboard.setString(text, forType: .string)
+        }
         // Or it would be sent straight back.
         sharedChange = pasteboard.changeCount
     }

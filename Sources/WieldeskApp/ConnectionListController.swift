@@ -27,6 +27,9 @@ final class ConnectionListController: NSWindowController, NSWindowDelegate, NSTa
             defer: false
         )
         super.init(window: window)
+        // macOS's full screen has presentation options of its own, which clash
+        // with those of a session.
+        window.collectionBehavior.insert(.fullScreenNone)
         window.title = "Wieldesk"
         window.isReleasedWhenClosed = false
         window.contentMinSize = NSSize(width: 420, height: 240)

@@ -3,11 +3,19 @@ import Carbon
 import WieldeskCore
 
 private final class SessionWindow: NSWindow {
-    var onToggleFullScreen: (() -> Void)?
+    // Without a title bar a window gets no keyboard unless it says so.
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
 
-    override func toggleFullScreen(_ sender: Any?) {
-        onToggleFullScreen?()
-        super.toggleFullScreen(sender)
+    /// Keeps the double click on the title bar and Window > Zoom from pressing
+    /// the green button, which stands for full screen here.
+    override func performZoom(_ sender: Any?) {
+        zoom(sender)
+    }
+
+    /// AppKit would move a window that covers the menu bar.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        styleMask.contains(.titled) ? super.constrainFrameRect(frameRect, to: screen) : frameRect
     }
 }
 
@@ -40,8 +48,13 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
     private var noteEnd = Date.distantPast
 
     private var startsInFullScreen: Bool
-    private var fullScreen = FullScreenState()
-    private var leftAt = Date.distantPast
+    /// The frame and style to go back to, while the window covers its display.
+    private var normalWindow: (frame: NSRect, style: NSWindow.StyleMask)?
+    private var isFullScreen: Bool { normalWindow != nil }
+    /// Changing the style may take the keyboard from the window and give it back.
+    private var isChangingStyle = false
+    /// Set while a sheet has to go first.
+    private var hasToLeaveFullScreen = false
     private var shortcutMonitor: Any?
     /// A sheet that waits for the normal window.
     private var delayedPrompt: (() -> Void)?
@@ -82,7 +95,9 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
         window.title = connection.name
         window.subtitle = connection.address
         window.isReleasedWhenClosed = false
-        window.collectionBehavior.insert(.fullScreenPrimary)
+        // macOS's own full screen shows the local Dock at the edge, whatever the
+        // app asks for. See enterFullScreen.
+        window.collectionBehavior.insert(.fullScreenNone)
         window.contentMinSize = NSSize(width: 320, height: 240)
         window.tabbingMode = .disallowed
         window.delegate = self
@@ -90,10 +105,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
         window.center()
         window.makeFirstResponder(remoteView)
         connectViews()
-        window.onToggleFullScreen = { [weak self] in
-            self?.fullScreen.toggle()
-            self?.updateDock()
-        }
+        connectGreenButton()
         observe()
         observeShortcut()
     }
@@ -243,6 +255,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
             self.session = nil
             capture = nil
             // There is nothing to show any more, and the menu bar is needed.
+            startsInFullScreen = false
             leaveFullScreen()
             // Too late for the server, but the library waits for an answer.
             pendingReply?(nil)
@@ -296,10 +309,10 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
         guard !isPrompting else { return }
         isPrompting = true
         leaveFullScreen()
-        if fullScreen.isSettled {
-            showPrompt(message: message)
-        } else {
+        if isFullScreen {
             delayedPrompt = { [weak self] in self?.showPrompt(message: message) }
+        } else {
+            showPrompt(message: message)
         }
     }
 
@@ -353,16 +366,20 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
         guard session === self.session else { return }
         remoteView.show(framebuffer)
         screenSize = CGSize(width: framebuffer.width, height: framebuffer.height)
-        guard startsInFullScreen, fullScreen.phase == .window else { return fitWindow() }
+        fitWindow()
+        startInFullScreen()
+    }
+
+    private func startInFullScreen() {
+        guard startsInFullScreen, screenSize != nil, window?.attachedSheet == nil else { return }
         startsInFullScreen = false
-        window?.toggleFullScreen(nil)
+        enterFullScreen()
     }
 
     /// Only for the first screen: after that the size is the user's choice. A
-    /// window that was in full screen by then gets its size on leaving, because
-    /// macOS brings back the one from before.
+    /// window that was in full screen by then gets its size on leaving.
     private func fitWindow() {
-        guard !hasFitted, fullScreen.phase == .window, let screenSize, let window, let screen = window.screen ?? NSScreen.main else { return }
+        guard !hasFitted, !isFullScreen, let screenSize, let window, let screen = window.screen ?? NSScreen.main else { return }
         hasFitted = true
         let barHeight = statusBar.fittingSize.height
         let available = window.contentRect(forFrameRect: screen.visibleFrame).size
@@ -412,13 +429,14 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
     /// In full screen nothing of this Mac is in reach, so the same press gives
     /// back the normal window too.
     private func releaseKeys() {
+        startsInFullScreen = false
         conditions.isReleasedByUser = true
         refresh()
         leaveFullScreen()
     }
 
     /// In full screen the release shortcut has to work whoever gets the keys:
-    /// without the tap, without a session, and during the animation. What the
+    /// without the tap, without a session, and just before it begins. What the
     /// tap takes never comes here.
     private func observeShortcut() {
         shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -428,13 +446,11 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
     }
 
     private func takesShortcut(_ event: NSEvent) -> Bool {
-        guard fullScreen.isInvolved,
+        guard isFullScreen || startsInFullScreen,
               releaseShortcut.matches(keyCode: event.keyCode, modifierBits: event.modifierFlags.rawValue) else {
             return false
         }
-        let isOurs = event.window === window || event.window?.sheetParent === window
-            || (event.window == nil && fullScreen.isChanging)
-        guard isOurs else { return false }
+        guard event.window === window || event.window?.sheetParent === window else { return false }
         if !event.isARepeat { releaseKeys() }
         return true
     }
@@ -474,21 +490,26 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
             logger.notice("keys: \(String(describing: state), privacy: .public)")
         }
         captureState = state
-        updateDock()
+        updateLocalInterface()
         showStatus()
         updateTimer()
     }
 
-    private func updateDock() {
-        LocalDock.setHidden(
-            DockPolicy.hidesDock(captureState, fullScreen: fullScreen, isAutoHiding: LocalDock.isAutoHiding), for: self
+    private func updateLocalInterface() {
+        let hidden = LocalInterface.hidden(
+            captureState,
+            // A sheet takes the keyboard, and must not bring the menu bar over it.
+            coversDisplay: isFullScreen && conditions.isAppActive
+                && (conditions.isWindowKey || window?.attachedSheet != nil),
+            isDockAutoHiding: LocalInterfaceOptions.isDockAutoHiding
         )
+        LocalInterfaceOptions.hide(hidden, for: self, reason: "keys \(captureState), full screen \(isFullScreen)")
     }
 
     private func showStatus() {
         let hasNote = noteEnd > Date()
         if !hasNote { statusBar.show(captureState, name: connection.name, shortcut: releaseShortcut) }
-        statusBar.setVisible(fullScreen.phase == .window || (conditions.isConnected && (hasNote || captureState.needsAttention)))
+        statusBar.setVisible(!isFullScreen || (conditions.isConnected && (hasNote || captureState.needsAttention)))
     }
 
     private func show(note: String) {
@@ -503,107 +524,102 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
 
     // MARK: Full screen
 
-    /// The remote computer has a menu bar and a Dock of its own at the edges, so
-    /// the local ones must not come out. Without a menu bar that slides in, the
-    /// title bar stays away as well.
-    func window(
-        _ window: NSWindow, willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions
-    ) -> NSApplication.PresentationOptions {
-        [.fullScreen, .hideMenuBar, .hideDock]
-    }
-
-    func windowWillEnterFullScreen(_ notification: Notification) {
-        fullScreen.move(to: .entering)
-        updateDock()
-        layOut()
-    }
-
-    func windowDidEnterFullScreen(_ notification: Notification) {
-        fullScreen.move(to: .fullScreen)
-        updateScreenTop()
-        guard !fullScreen.isAskedToLeave else { return leaveSoon() }
-        // The window may have lost the keyboard on the way, or never got it back.
-        if NSApp.isActive { window?.makeKeyAndOrderFront(nil) }
-        window?.makeFirstResponder(remoteView)
-        returned()
-        refresh()
+    /// A window without a title bar over the whole display. In macOS's own full
+    /// screen the app's presentation options have no effect: the Dock slides out
+    /// at the edge, on every display.
+    private func enterFullScreen() {
+        guard !isFullScreen, let window, window.attachedSheet == nil, !window.isMiniaturized,
+              window.screen != nil else { return }
+        normalWindow = (window.frame, window.styleMask)
+        conditions.isReleasedByUser = false
+        conditions.hasTapFailed = false
+        changeStyle(to: .borderless)
+        window.isMovable = false
+        window.hasShadow = false
+        window.backgroundColor = .black
+        coverDisplay()
+        changedFullScreen()
         guard conditions.isConnected else { return }
         show(note: "Press \(releaseShortcut.symbols) to leave full screen and use this Mac's keys.")
     }
 
-    func windowDidFailToEnterFullScreen(_ window: NSWindow) {
-        becameNormal()
-    }
-
-    func windowWillExitFullScreen(_ notification: Notification) {
-        fullScreen.move(to: .leaving)
-        leftAt = .distantPast
-    }
-
-    func windowDidExitFullScreen(_ notification: Notification) {
-        becameNormal()
-    }
-
-    func windowDidFailToExitFullScreen(_ window: NSWindow) {
-        fullScreen.move(to: .fullScreen)
-        refresh()
-        showDelayedPrompt()
-    }
-
-    private func becameNormal() {
-        fullScreen.move(to: .window)
-        layOut()
+    private func leaveFullScreen() {
+        guard let normalWindow, let window else { return }
+        // The style cannot change under a sheet. This goes on when it is gone.
+        if let sheet = window.attachedSheet {
+            hasToLeaveFullScreen = true
+            return window.endSheet(sheet, returnCode: .cancel)
+        }
+        hasToLeaveFullScreen = false
+        self.normalWindow = nil
+        changeStyle(to: normalWindow.style)
+        window.isMovable = true
+        window.hasShadow = true
+        window.backgroundColor = .windowBackgroundColor
+        // macOS forgets them with the title bar.
+        window.title = connection.name
+        window.subtitle = connection.address
+        connectGreenButton()
+        window.setFrame(normalWindow.frame, display: true)
+        // Its display may be gone by now.
+        if !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(normalWindow.frame) }) { window.center() }
+        changedFullScreen()
         fitWindow()
-        if window?.attachedSheet == nil { window?.makeFirstResponder(remoteView) }
-        refresh()
-        showDelayedPrompt()
-    }
-
-    private func showDelayedPrompt() {
         let prompt = delayedPrompt
         delayedPrompt = nil
         prompt?()
     }
 
-    func windowDidResize(_ notification: Notification) {
+    private func changeStyle(to style: NSWindow.StyleMask) {
+        isChangingStyle = true
+        window?.styleMask = style
+        if NSApp.isActive { window?.makeKeyAndOrderFront(nil) }
+        window?.makeFirstResponder(remoteView)
+        isChangingStyle = false
+    }
+
+    private func changedFullScreen() {
+        layOut()
+        refresh()
+    }
+
+    private func connectGreenButton() {
+        let button = window?.standardWindowButton(.zoomButton)
+        button?.target = self
+        button?.action = #selector(toggleRemoteFullScreen)
+    }
+
+    @objc func toggleRemoteFullScreen(_ sender: Any?) {
+        if isFullScreen { leaveFullScreen() } else { enterFullScreen() }
+    }
+
+    /// Also after the display changed its size, or is gone and macOS moved the
+    /// window to another one.
+    private func coverDisplay() {
+        guard isFullScreen, let window, let display = window.screen ?? NSScreen.main else { return }
+        if window.frame != display.frame { window.setFrame(display.frame, display: true) }
         updateScreenTop()
+    }
+
+    /// Not from within a call of AppKit's that is still moving the window.
+    private func coverDisplaySoon() {
+        DispatchQueue.main.async { [weak self] in self?.coverDisplay() }
     }
 
     func windowDidChangeScreen(_ notification: Notification) {
-        updateScreenTop()
-    }
-
-    private func leaveFullScreen() {
-        fullScreen.leave()
-        guard fullScreen.hasToLeaveNow, let window, window.isVisible else { return }
-        // A window with a sheet stays where it is. This goes on when it is gone.
-        if let sheet = window.attachedSheet { return window.endSheet(sheet, returnCode: .cancel) }
-        // The animation begins a little later. A second toggle before that could
-        // undo the first, but one that macOS ignored has to be repeatable.
-        guard leftAt.timeIntervalSinceNow < -2 else { return }
-        leftAt = Date()
-        window.toggleFullScreen(nil)
-    }
-
-    /// Not from within a call of AppKit's, which may ignore it.
-    private func leaveSoon() {
-        DispatchQueue.main.async { [weak self] in
-            guard let self, fullScreen.isAskedToLeave else { return }
-            leaveFullScreen()
-        }
+        coverDisplaySoon()
     }
 
     private func layOut() {
-        let isFloating = fullScreen.phase != .window
-        NSLayoutConstraint.deactivate(isFloating ? windowLayout : fullScreenLayout)
-        statusBar.isFloating = isFloating
-        NSLayoutConstraint.activate(isFloating ? fullScreenLayout : windowLayout)
+        NSLayoutConstraint.deactivate(isFullScreen ? windowLayout : fullScreenLayout)
+        statusBar.isFloating = isFullScreen
+        NSLayoutConstraint.activate(isFullScreen ? fullScreenLayout : windowLayout)
         updateScreenTop()
         showStatus()
     }
 
     private func updateScreenTop() {
-        guard fullScreen.phase != .window, let window, let display = window.screen else { return }
+        guard isFullScreen, let window, let display = window.screen else { return }
         screenTop.constant = DisplayGeometry.topInset(
             windowTop: window.frame.maxY, displayTop: display.frame.maxY, housing: display.safeAreaInsets.top
         )
@@ -636,12 +652,12 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
         let workspace = NSWorkspace.shared.notificationCenter
         let distributed = DistributedNotificationCenter.default()
         on(.default, NSApplication.didBecomeActiveNotification) {
-            if $0.fullScreen.isSettled { $0.returned() }
+            $0.returned()
         }
         on(.default, NSApplication.didResignActiveNotification) { _ in }
         on(.default, NSMenu.didBeginTrackingNotification) { $0.conditions.isMenuOpen = true }
         on(.default, NSMenu.didEndTrackingNotification) { $0.conditions.isMenuOpen = false }
-        on(.default, NSApplication.didChangeScreenParametersNotification) { $0.updateScreenTop() }
+        on(.default, NSApplication.didChangeScreenParametersNotification) { $0.coverDisplaySoon() }
         on(workspace, NSWorkspace.sessionDidResignActiveNotification) { $0.conditions.isUserSessionActive = false }
         on(workspace, NSWorkspace.sessionDidBecomeActiveNotification) { $0.conditions.isUserSessionActive = true }
         on(distributed, Notification.Name("com.apple.screenIsLocked")) { $0.conditions.isUserSessionActive = false }
@@ -650,6 +666,8 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
 
     /// Coming back to the window takes the keyboard again.
     private func returned() {
+        // The shortcut was pressed over a sheet, which now gives the keyboard back.
+        guard !hasToLeaveFullScreen else { return }
         conditions.isReleasedByUser = false
         conditions.hasTapFailed = false
     }
@@ -658,7 +676,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
 
     func windowDidBecomeKey(_ notification: Notification) {
         // Leaving full screen with the keys released keeps them released.
-        if fullScreen.isSettled { returned() }
+        if !isChangingStyle { returned() }
         refresh()
     }
 
@@ -674,7 +692,11 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
     func windowDidEndSheet(_ notification: Notification) {
         conditions.hasSheet = false
         refresh()
-        leaveSoon()
+        // Not from within AppKit's own work on the sheet.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if hasToLeaveFullScreen { leaveFullScreen() } else { startInFullScreen() }
+        }
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -684,7 +706,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
         observers = []
         shortcutMonitor.map(NSEvent.removeMonitor)
         shortcutMonitor = nil
-        LocalDock.setHidden(false, for: self)
+        LocalInterfaceOptions.hide([], for: self, reason: "window closed")
         // Stops the view's display link, which holds on to the view.
         window?.contentView = nil
         onClose(self)
@@ -696,6 +718,9 @@ extension SessionWindowController: NSMenuItemValidation {
         switch menuItem.action {
         case #selector(reconnect): return session == nil && !isPrompting
         case #selector(disconnect): return session != nil
+        case #selector(toggleRemoteFullScreen):
+            menuItem.title = isFullScreen ? "Leave Full Screen" : "Enter Full Screen"
+            return window?.attachedSheet == nil
         case #selector(toggleCapture):
             menuItem.title = conditions.isReleasedByUser ? "Send Keys to Remote" : "Release Keys"
             return conditions.isConnected

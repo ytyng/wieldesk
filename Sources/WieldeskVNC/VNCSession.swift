@@ -13,8 +13,7 @@ public final class VNCSession: RemoteSession {
     private let connection: VNCConnection
     private let events = Events()
     private let pasteboard: ApplePasteboard
-    /// What the Mac would send back as news.
-    @MainActor private var sentText: String?
+    @MainActor private var sentTexts = SentTexts()
     @MainActor private var hasEnded = false
     @MainActor private var isDisconnecting = false
 
@@ -114,7 +113,7 @@ public final class VNCSession: RemoteSession {
             return .sent
         }
         guard let message = ApplePasteboard.message(text: text) else { return .tooLarge }
-        sentText = text
+        sentTexts.add(text)
         connection.sendForeignMessage(message)
         return .sent
     }
@@ -130,12 +129,9 @@ public final class VNCSession: RemoteSession {
         case .text(let text):
             // Taking it would replace the local clipboard, which may hold more
             // than text, with the bare text that was sent from it.
-            let isEcho = text == sentText
-            guard !isEcho else { return }
-            sentText = nil
+            guard !sentTexts.takeEcho(text) else { return }
             delegate?.session(self, didReceiveClipboard: text)
         case .tooLarge:
-            sentText = nil
             delegate?.sessionDidRefuseClipboard(self)
         }
     }

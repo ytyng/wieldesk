@@ -25,6 +25,7 @@ enum LicenseWindow {
             defer: false
         )
         window.title = "Third-Party Licenses"
+        window.collectionBehavior.insert(.fullScreenNone)
         window.isReleasedWhenClosed = false
 
         let scrollView = NSTextView.scrollableTextView()

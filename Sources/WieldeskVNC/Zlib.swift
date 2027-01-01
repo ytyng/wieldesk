@@ -42,7 +42,6 @@ enum Zlib {
             room = limit
             stream.initialize(to: z_stream())
             guard inflateInit_(stream, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else {
-                stream.deallocate()
                 throw Failure()
             }
         }
