@@ -69,10 +69,10 @@ final class VNCSessionTests: XCTestCase {
         // Act
         keys.forEach { recorder.session.send(RemoteKeyEvent(key: $0, isDown: true)) }
         keys.reversed().forEach { recorder.session.send(RemoteKeyEvent(key: $0, isDown: false)) }
-        let messages = server.messages { $0.count >= 6 }
+        let messages = server.messages { $0.count >= 8 }.suffix(6)
 
         // Assert: Hyper is Command and Meta is Option there.
-        XCTAssertEqual(messages, [
+        XCTAssertEqual(Array(messages), [
             .key(symbol: 0xFFED, isDown: true), .key(symbol: 0xFFE7, isDown: true), .key(symbol: 0x63, isDown: true),
             .key(symbol: 0x63, isDown: false), .key(symbol: 0xFFE7, isDown: false), .key(symbol: 0xFFED, isDown: false)
         ])
@@ -126,22 +126,22 @@ final class VNCSessionTests: XCTestCase {
         recorder.session.disconnect()
     }
 
-    func testClipboardUsesMacRomanWithAMac() async throws {
+    func testOtherServersGetLatin1CutText() async throws {
         // Arrange
-        let server = try appleServer()
-        let recorder = await connect(to: server, with: credential)
+        let server = try FakeRFBServer(security: .none)
+        let recorder = await connect(to: server)
 
         // Act
-        let isSent = recorder.session.sendClipboard("é")
-        let isJapaneseSent = recorder.session.sendClipboard("日本")
+        let result = recorder.session.sendClipboard("é")
+        let japaneseResult = recorder.session.sendClipboard("日本")
         let messages = server.messages { !$0.isEmpty }
-        try server.sendCutText([0x8E])
+        try server.sendCutText([0xE9])
         await recorder.wait { !$0.clipboard.isEmpty }
 
         // Assert
-        XCTAssertTrue(isSent)
-        XCTAssertFalse(isJapaneseSent)
-        XCTAssertEqual(messages, [.cutText([0x8E])])
+        XCTAssertEqual(result, .sent)
+        XCTAssertEqual(japaneseResult, .unsupportedCharacters)
+        XCTAssertEqual(messages, [.cutText([0xE9])])
         XCTAssertEqual(recorder.clipboard, ["é"])
         recorder.session.disconnect()
     }
@@ -173,59 +173,5 @@ final class VNCSessionTests: XCTestCase {
             return XCTFail("\(String(describing: recorder.state))")
         }
         XCTAssertTrue([.refused, .closed].contains(failure.kind), "\(failure)")
-    }
-}
-
-@MainActor
-private final class Recorder: RemoteSessionDelegate {
-    let session: VNCSession
-    private let credential: RemoteCredential?
-    private(set) var state = RemoteSessionState.connecting
-    private(set) var askedForUsername: [Bool] = []
-    private(set) var framebuffer: RemoteFramebuffer?
-    private(set) var clipboard: [String] = []
-    private let lock = NSLock()
-    private nonisolated(unsafe) var rects: [CGRect] = []
-
-    var updates: [CGRect] { lock.withLock { rects } }
-
-    init(session: VNCSession, credential: RemoteCredential?) {
-        self.session = session
-        self.credential = credential
-        session.delegate = self
-    }
-
-    func wait(seconds: TimeInterval = 10, until isDone: (Recorder) -> Bool) async {
-        let deadline = Date(timeIntervalSinceNow: seconds)
-        while !isDone(self), Date() < deadline {
-            try? await Task.sleep(nanoseconds: 10_000_000)
-        }
-    }
-
-    func session(_ session: RemoteSession, didChange state: RemoteSessionState) {
-        self.state = state
-    }
-
-    func session(
-        _ session: RemoteSession,
-        needsCredentialWithUsername needsUsername: Bool,
-        reply: @escaping (RemoteCredential?) -> Void
-    ) {
-        askedForUsername.append(needsUsername)
-        reply(credential)
-    }
-
-    func session(_ session: RemoteSession, didReplace framebuffer: RemoteFramebuffer) {
-        self.framebuffer = framebuffer
-    }
-
-    func session(_ session: RemoteSession, didChange cursor: RemoteCursor?) {}
-
-    func session(_ session: RemoteSession, didReceiveClipboard text: String) {
-        clipboard.append(text)
-    }
-
-    nonisolated func session(_ session: RemoteSession, didUpdate rect: CGRect, of framebuffer: RemoteFramebuffer) {
-        lock.withLock { rects.append(rect) }
     }
 }

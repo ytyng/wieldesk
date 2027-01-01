@@ -56,6 +56,12 @@ private extension VNCConnection {
 				try await handleEndOfContinuousUpdatesMessage()
 
 			default:
+				// Wieldesk patch: see VNCConnection+ForeignMessages.swift.
+				if let foreignMessageHandler,
+				   try await foreignMessageHandler(messageType, VNCMessageReader(connection: connection)) {
+					return
+				}
+
 				throw VNCError.protocol(.unsupportedServerToClientMessage(messageType: messageType))
 		}
 	}

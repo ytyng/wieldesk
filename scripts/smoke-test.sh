@@ -51,11 +51,132 @@ run session --connect "fake server"
 cat "$OUT/server.log"
 grep -q "screen sent" "$OUT/server.log" || { echo "Error: the app never asked for the screen." >&2; exit 1; }
 
+press() { # key codes of modifiers, then of a key
+  osascript -l JavaScript - "$@" <<'JS'
+ObjC.import('CoreGraphics')
+const flagsOf = { 59: 0x40001, 58: 0x80020, 55: 0x100008 }
+function run(codes) {
+  const keys = codes.map(code => [+code, flagsOf[code] || 0])
+  let flags = 0
+  function post(code, isDown) {
+    const event = $.CGEventCreateKeyboardEvent(null, code, isDown)
+    $.CGEventSetFlags(event, flags)
+    $.CGEventPost($.kCGHIDEventTap, event)
+    delay(0.03)
+  }
+  for (const [code, flag] of keys) { flags |= flag; post(code, true) }
+  for (const [code, flag] of keys.reverse()) { flags &= ~flag; post(code, false) }
+}
+JS
+}
+press_release_shortcut() { press 59 58 55 53; }
+press_full_screen() { press 59 55 3; }
+
+swiftc -O -o "$OUT/pointer" scripts/smoke-test/pointer.swift &
+compilers=($!)
+clang -fobjc-arc -framework Cocoa -o "$OUT/second-display" scripts/smoke-test/second-display.m &
+compilers+=($!)
+for compiler in "${compilers[@]}"; do wait "$compiler"; done
+
+failed=0
+
+size=$(sips -g pixelWidth -g pixelHeight "$OUT/list.png" | awk '/pixel/ { print $2 }' | paste -sd x -)
+width=${size%x*}
+height=${size#*x}
+echo "display: $size"
+
+# A Dock that hides automatically, as many people have it, and a second display.
+defaults write com.apple.dock autohide -bool true
+killall Dock
+"$OUT/second-display" &
+second_display=$!
+started+=("$second_display")
+sleep 4
+"$OUT/pointer" displays | tee "$OUT/displays.txt"
+
+shots() { # name
+  local files=() i=0
+  while read -r _; do files+=("$OUT/dock-$1-display$i.png"); i=$((i + 1)); done < "$OUT/displays.txt"
+  screencapture -x "${files[@]}"
+}
+
+# On how many displays the Dock slides out when the pointer pushes against the
+# edge. A pointer that only rests there does not bring it out.
+dock_displays() { # name
+  local count=0 i=0 x y w h place changed
+  while read -r x y w h; do
+    "$OUT/pointer" push $((x + w / 2)) $((y + h / 2)) 0.1
+    sleep 1.5
+    shots "$1-away$i"
+    "$OUT/pointer" push $((x + w / 2)) $((y + h - 1)) 2
+    shots "$1-edge$i"
+    for place in away edge; do
+      sips -s format bmp "$OUT/dock-$1-$place$i-display$i.png" --out "$OUT/dock-$place.bmp" > /dev/null
+    done
+    changed=$(python3 scripts/compare-pictures.py "$OUT/dock-away.bmp" "$OUT/dock-edge.bmp" 60)
+    echo "Dock, $1, display $i: $changed pixels changed at the bottom" >&2
+    [ "$changed" -le 3000 ] || count=$((count + 1))
+    i=$((i + 1))
+  done < "$OUT/displays.txt"
+  echo "$count"
+}
+displays=$(wc -l < "$OUT/displays.txt" | tr -d ' ')
+
+expect_dock() { # name displays
+  local count
+  count=$(dock_displays "$1")
+  [ "$count" = "$2" ] || { echo "Error: the Dock came out on $count displays instead of $2: $1" >&2; failed=1; }
+}
+
+app_log() {
+  log show --last 2m --style compact --predicate 'subsystem == "com.ytyng.wieldesk"'
+}
+
+capture_state() {
+  app_log | sed -n 's/.*keys: //p' | tail -n 1
+}
+
+expect_dock without-a-session "$displays"
+[ "$failed" = 0 ] || { echo "Error: the Dock does not come out at all, so this proves nothing." >&2; exit 1; }
+
+# Started from here and not through open, the app may use this shell's
+# permission to control the Mac, if it has one. Then open makes it active.
+for mode in window full-screen; do
+  arguments=(--connect "fake server")
+  [ "$mode" = window ] || arguments+=(--full-screen)
+  dist/Wieldesk.app/Contents/MacOS/wieldesk "${arguments[@]}" 2> "$OUT/dock-$mode.log" &
+  app=$!
+  started+=("$app")
+  sleep 3
+  open "$PWD/dist/Wieldesk.app"
+  sleep 1
+  screencapture -x "$OUT/$mode-start.png"
+  sleep 1
+  state=$(capture_state)
+  echo "keys in $mode: $state"
+  if [ "$state" = captured ]; then
+    expect_dock "$mode-captured" 0
+  else
+    echo "::warning::No permission here: the Dock was not tried while the keys are captured."
+  fi
+  press_release_shortcut
+  sleep 1
+  after=$(capture_state)
+  echo "keys after the shortcut: $after"
+  [ "$state" != captured ] || [ "$after" = releasedByUser ] || { echo "Error: the keys are not released." >&2; failed=1; }
+  expect_dock "$mode-released" "$displays"
+  app_log | grep "presentation:" | sed 's/.*presentation/presentation/' | tail -n 8
+  kill "$app"
+  wait "$app" 2>/dev/null || true
+done
+kill "$second_display"
+sleep 2
+# Where no window comes up, whose tooltip would be in the pictures.
+"$OUT/pointer" push $((width - 20)) $((height / 2)) 0.1
+
 # Full screen with a remote screen of the size of this one: every pixel must
 # arrive as it is, also with the pointer at the edges where the local menu bar
 # and Dock would come out.
-size=$(sips -g pixelWidth -g pixelHeight "$OUT/list.png" | awk '/pixel/ { print $2 }' | paste -sd x -)
-echo "display: $size"
 python3 scripts/fake-server.py 5998 "$size" > "$OUT/checkerboard.log" &
 server=$!
 started+=("$server")
@@ -90,51 +211,16 @@ must_have_left() { # name
   fi
 }
 
-press_release_shortcut() {
-  osascript -l JavaScript <<'JS'
-ObjC.import('CoreGraphics')
-const keys = [[59, 0x40001], [58, 0x80020], [55, 0x100008], [53, 0]]
-let flags = 0
-function post(code, isDown) {
-  const event = $.CGEventCreateKeyboardEvent(null, code, isDown)
-  $.CGEventSetFlags(event, flags)
-  $.CGEventPost($.kCGHIDEventTap, event)
-  delay(0.03)
-}
-for (const [code, flag] of keys) { flags |= flag; post(code, true) }
-for (const [code, flag] of keys.reverse()) { flags &= ~flag; post(code, false) }
-JS
-}
-
-point() { # x y, in points from the top left
-  osascript -l JavaScript - "$1" "$2" <<'JS'
-ObjC.import('CoreGraphics')
-function run([x, y]) {
-  // In steps: the menu bar reacts to a pointer that arrives, not one that is there.
-  for (const offset of [60, 30, 10, 3, 0]) {
-    const to = { x: +x, y: +y < 100 ? +y + offset : +y - offset }
-    $.CGWarpMouseCursorPosition(to)
-    $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventMouseMoved, to, 0))
-    delay(0.1)
-  }
-}
-JS
-}
-
-failed=0
-width=${size%x*}
-height=${size#*x}
 start_full_screen
 sleep 4
 screencapture -x "$OUT/full-screen-hint.png"
 sleep 8
 for edge in middle top bottom; do
   case $edge in
-    middle) point $((width / 2)) $((height / 2)) ;;
-    top) point $((width / 4)) 0 ;;
-    bottom) point $((width / 2)) $((height - 1)) ;;
+    middle) "$OUT/pointer" push $((width / 2)) $((height / 2)) 0.1 ;;
+    top) "$OUT/pointer" push $((width / 4)) 0 2 ;;
+    bottom) "$OUT/pointer" push $((width / 2)) $((height - 1)) 2 ;;
   esac
-  sleep 3
   compare "$edge" || failed=1
 done
 
@@ -147,7 +233,20 @@ echo "keys: $downs down, $ups up"
 [ "$downs" -gt 0 ] && [ "$downs" = "$ups" ] || { echo "Error: a key stayed down, or none came." >&2; failed=1; }
 stop_app
 
-# The shortcut before and in the middle of the animation.
+# With the keys released, the menu's shortcut enters full screen again.
+start_full_screen
+sleep 5
+press_release_shortcut
+sleep 2
+press_full_screen
+sleep 7
+compare menu || failed=1
+press_release_shortcut
+sleep 2
+must_have_left menu-and-shortcut
+stop_app
+
+# The shortcut just before full screen and right after it began.
 for delay in 0 0.3 0.6; do
   screens=$(grep -c "screen sent" "$OUT/checkerboard.log")
   start_full_screen
@@ -158,7 +257,7 @@ for delay in 0 0.3 0.6; do
   sleep "$delay"
   press_release_shortcut
   sleep 5
-  must_have_left "animation-$delay"
+  must_have_left "early-$delay"
   stop_app
 done
 

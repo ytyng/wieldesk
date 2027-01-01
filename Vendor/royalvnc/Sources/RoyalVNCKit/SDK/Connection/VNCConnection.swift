@@ -31,6 +31,10 @@ public final class VNCConnection: NSObjectOrAnyObject {
 	/// text, whether or not clipboard redirection is enabled.
 	public var onServerCutText: ((String) -> Void)?
 
+	/// Wieldesk patch: called on the receive task for message types the library
+	/// does not know. Set it before connecting.
+	public var foreignMessageHandler: VNCForeignMessageHandler?
+
 #if canImport(ObjectiveC)
 	@objc
 #endif

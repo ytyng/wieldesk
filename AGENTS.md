@@ -9,7 +9,7 @@ Native macOS remote desktop client (Swift, AppKit, SwiftPM).
 ## Structure
 
 - `Sources/WieldeskCore`: the session interface and all decision logic (when to capture, which keys are held, geometry, configuration). No AppKit, no protocol library. New logic goes here, with tests.
-- `Sources/WieldeskVNC`: the VNC session, the only code that knows RoyalVNCKit.
+- `Sources/WieldeskVNC`: the VNC session, the only code that knows RoyalVNCKit. Apple's own messages (`ApplePasteboard.swift`) are here too, and not in the library.
 - `Sources/WieldeskApp`: windows, the event tap, the remote view. `Sessions.swift` is the only file that names a protocol's module.
 - `Vendor/royalvnc`: RoyalVNCKit with patches. Read `PATCHES.md` before changing it, and mark changes with `Wieldesk patch`.
 

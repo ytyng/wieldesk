@@ -36,6 +36,9 @@ Every other change to a source file is marked `Wieldesk patch`:
 - `VNCConnection.swift`: CoRRE rectangles get the CoRRE decoder, not the one for RRE.
 - `VNCConnection.swift`, `VNCConnection+Receive.swift`: `onServerCutText` hands over the server's
   clipboard without writing to the general pasteboard.
+- `VNCConnection+ForeignMessages.swift` (a new file), `VNCConnection.swift`, `VNCConnection+Receive.swift`:
+  `foreignMessageHandler` reads server messages the library does not know, and `sendForeignMessage(_:)`
+  sends some. What Apple's messages mean is in `Sources/WieldeskVNC`, not here.
 
 ## Updating
 

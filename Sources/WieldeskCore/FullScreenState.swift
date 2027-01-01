@@ -1,52 +1,64 @@
-/// Where a window is between normal and full screen, and whether it has to
-/// leave. macOS ignores a request during the animation, so one that comes then
-/// waits here for its end.
+/// Whether a session covers the display, and what has to happen first. The
+/// window cannot change under a sheet, so a request that meets one waits here.
 public struct FullScreenState: Equatable, Sendable {
-    public enum Phase: Sendable {
-        case window
-        case entering
-        case fullScreen
-        case leaving
+    public enum Exit: Equatable, Sendable {
+        case none
+        case now
+        /// The sheet has to be closed, and `sheetEnded` tells how to go on.
+        case afterSheet
     }
 
-    public private(set) var phase = Phase.window
-    public private(set) var isAskedToLeave = false
-
-    /// macOS begins to enter some time after it was asked to, and may not do it
-    /// at all. So this is no phase: the window is still a normal one.
-    private var isAskedToEnter = false
-
-    public init() {}
-
-    /// Whether the window is in full screen, or on its way there or back.
-    public var isInvolved: Bool { phase != .window || isAskedToEnter }
-
-    public var isChanging: Bool { phase == .entering || phase == .leaving }
-
-    /// Whether the window should be toggled at this moment. Never true in a
-    /// normal window, which a toggle would bring into full screen.
-    public var hasToLeaveNow: Bool { phase == .fullScreen && isAskedToLeave }
-
-    /// Whether the window stays as it is, so that a sheet can come up.
-    public var isSettled: Bool { phase == .window || (phase == .fullScreen && !isAskedToLeave) }
-
-    /// The window was asked to change between normal and full screen.
-    public mutating func toggle() {
-        guard phase == .window else { return }
-        isAskedToEnter = true
-        isAskedToLeave = false
+    public enum Step: Equatable, Sendable {
+        case none
+        case enter
+        case leave
     }
 
-    public mutating func leave() {
-        isAskedToLeave = isInvolved
+    public private(set) var isOn = false
+    private var startsWithFirstScreen: Bool
+    private var hasToLeave = false
+
+    /// - Parameter startsWithFirstScreen: full screen was asked for before
+    ///   there was anything to show.
+    public init(startsWithFirstScreen: Bool = false) {
+        self.startsWithFirstScreen = startsWithFirstScreen
     }
 
-    /// A request made while entering survives: only reaching the normal window,
-    /// or failing to, answers it.
-    public mutating func move(to phase: Phase) {
-        let isAnswered = phase == .window || (self.phase == .leaving && phase == .fullScreen)
-        if isAnswered { isAskedToLeave = false }
-        isAskedToEnter = false
-        self.phase = phase
+    /// Whether the release shortcut means more than releasing the keys.
+    public var takesShortcut: Bool { isOn || startsWithFirstScreen }
+
+    /// Whether getting the keyboard back counts as the user's return. Not when
+    /// it comes from a sheet that was closed to leave.
+    public var takesKeysAgain: Bool { !hasToLeave }
+
+    /// Whether to enter now that there is a remote screen.
+    public func startsNow(hasScreen: Bool, hasSheet: Bool) -> Bool {
+        startsWithFirstScreen && !isOn && hasScreen && !hasSheet
+    }
+
+    /// - Returns: whether the window may cover the display now.
+    public mutating func enter(hasSheet: Bool) -> Bool {
+        guard !isOn, !hasSheet else { return false }
+        isOn = true
+        startsWithFirstScreen = false
+        return true
+    }
+
+    public mutating func leave(hasSheet: Bool) -> Exit {
+        guard isOn else { return .none }
+        hasToLeave = hasSheet
+        guard !hasSheet else { return .afterSheet }
+        isOn = false
+        return .now
+    }
+
+    /// The user does not want full screen, whether it is there or still to come.
+    public mutating func cancelStart() {
+        startsWithFirstScreen = false
+    }
+
+    public func sheetEnded(hasScreen: Bool) -> Step {
+        if hasToLeave { return .leave }
+        return startsNow(hasScreen: hasScreen, hasSheet: false) ? .enter : .none
     }
 }
