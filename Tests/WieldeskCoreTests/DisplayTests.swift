@@ -103,6 +103,16 @@ final class DisplayTests: XCTestCase {
         XCTAssertEqual(geometry.remotePoint(at: CGPoint(x: 0, y: 30)), RemotePoint(x: 0, y: 0))
     }
 
+    func testTheSideThatFitsBeginsExactlyAtTheEdge() {
+        // Arrange: sizes whose rounding errors do not cancel out.
+        let wide = geometry((1680, 1050), pixels: (3456, 2234), backingScale: 2)
+        let high = geometry((1280, 800), pixels: (3024, 1890), backingScale: 2)
+
+        // Assert
+        XCTAssertEqual(wide.contentRect.minX, 0)
+        XCTAssertEqual(high.contentRect.minY, 0)
+    }
+
     func testTheFirstWindowIsPixelForPixelWithOddSides() {
         // Arrange
         let screen = CGSize(width: 1365, height: 767)

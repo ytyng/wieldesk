@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Says whether a BMP picture of the screen is the checkerboard of fake-server.py, pixel for pixel.
 
-    scripts/compare-checkerboard.py PICTURE.bmp NAME
+    scripts/compare-checkerboard.py PICTURE.bmp NAME [ROWS]
+
+With ROWS only that many rows at the top count: the place of the menu bar.
 """
 import struct
 import sys
@@ -16,7 +18,8 @@ bits, = struct.unpack_from("<H", data, 28)
 step = bits // 8
 stride = (width * step + 3) // 4 * 4
 wrong = []
-for y in range(abs(height)):
+rows = int(sys.argv[3]) if len(sys.argv) > 3 else abs(height)
+for y in range(rows):
     if y in STATUS_ROWS:
         continue
     row = start + stride * (height - 1 - y if height > 0 else y)
@@ -25,5 +28,5 @@ for y in range(abs(height)):
         is_right = min(pixel) > 200 if (x + y) % 2 == 0 else max(pixel) < 55
         if not is_right:
             wrong.append((x, y))
-print(f"{sys.argv[2]}: {width}x{abs(height)}, {len(wrong)} wrong pixels", wrong[:3], wrong[-3:])
+print(f"{sys.argv[2]}: {width}x{rows}, {len(wrong)} wrong pixels", wrong[:3], wrong[-3:])
 sys.exit(bool(wrong))

@@ -77,14 +77,14 @@ stop_app() {
   sleep 1
 }
 
-compare() { # name: whether the screen is the remote one, pixel for pixel
+compare() { # name [rows]: whether the screen is the remote one, pixel for pixel
   screencapture -x "$OUT/full-screen-$1.png"
   sips -s format bmp "$OUT/full-screen-$1.png" --out "$OUT/$1.bmp" > /dev/null
-  python3 scripts/compare-checkerboard.py "$OUT/$1.bmp" "$1"
+  python3 scripts/compare-checkerboard.py "$OUT/$1.bmp" "$@"
 }
 
 must_have_left() { # name
-  if compare "$1"; then
+  if compare "$1" 10; then
     echo "Error: still in full screen after: $1" >&2
     failed=1
   fi

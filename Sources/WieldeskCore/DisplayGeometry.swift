@@ -38,8 +38,11 @@ public struct DisplayGeometry: Equatable, Sendable {
     public var contentRect: CGRect {
         let size = CGSize(width: screen.width * scale, height: screen.height * scale)
         func origin(_ space: CGFloat) -> CGFloat {
+            // What is left of a side that fits is a rounding error, and would
+            // put the edge of the display outside the remote screen.
+            guard space * backingScale >= 1 else { return 0 }
             // Between two pixels everything would be blurred.
-            isPixelForPixel ? max(0, (space / 2 * backingScale).rounded(.down) / backingScale) : space / 2
+            return isPixelForPixel ? (space / 2 * backingScale).rounded(.down) / backingScale : space / 2
         }
         return CGRect(
             x: origin(view.width - size.width),

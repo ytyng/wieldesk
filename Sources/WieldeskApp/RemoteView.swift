@@ -181,12 +181,15 @@ final class RemoteView: NSView {
         trackingAreas.forEach(removeTrackingArea)
         addTrackingArea(NSTrackingArea(
             rect: .zero,
-            options: [.activeInKeyWindow, .inVisibleRect, .mouseMoved],
+            options: [.activeInKeyWindow, .inVisibleRect, .mouseMoved, .mouseEnteredAndExited],
             owner: self
         ))
     }
 
     override func mouseMoved(with event: NSEvent) { send(.move, event) }
+    /// A fast pointer skips the last pixels, and the remote menu bar, Dock and
+    /// hot corners wait for it at the very edge.
+    override func mouseExited(with event: NSEvent) { send(.move, event) }
     override func mouseDragged(with event: NSEvent) { send(.move, event) }
     override func rightMouseDragged(with event: NSEvent) { send(.move, event) }
     override func otherMouseDragged(with event: NSEvent) { send(.move, event) }
@@ -236,8 +239,9 @@ final class RemoteView: NSView {
 
     private func send(_ action: RemotePointerEvent.Action, _ event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        // Only a drag may go on outside the remote screen.
-        guard !heldButtons.isEmpty || action.isUp || geometry.contentRect.contains(point),
+        // Beside the remote screen the pointer follows along its edge, but only
+        // a drag may do more there.
+        guard !heldButtons.isEmpty || action.isUp || action == .move || geometry.contentRect.contains(point),
               let position = geometry.remotePoint(at: point) else { return }
         lastPosition = position
         onPointer?(RemotePointerEvent(action: action, position: position))
