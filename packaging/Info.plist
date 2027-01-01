@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The Info.plist for the built app. scripts/make-app.sh copies it in with the
+  version placeholder replaced by the contents of VERSION, and the build time
+  placeholder by Unix seconds.
+
+  The Accessibility and Local Network permissions are granted to this bundle
+  identifier and the code signature, so keep CFBundleIdentifier stable.
+-->
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key>
+	<string>Wieldesk</string>
+	<key>CFBundleDisplayName</key>
+	<string>Wieldesk</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.ytyng.wieldesk</string>
+	<key>CFBundleExecutable</key>
+	<string>wieldesk</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleIconFile</key>
+	<string>icon.icns</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleShortVersionString</key>
+	<string>__VERSION__</string>
+	<key>CFBundleVersion</key>
+	<string>__VERSION__</string>
+	<key>WieldeskBuiltAt</key>
+	<string>__BUILT_AT__</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.utilities</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Wieldesk connects to the computers you choose on your local network.</string>
+</dict>
+</plist>

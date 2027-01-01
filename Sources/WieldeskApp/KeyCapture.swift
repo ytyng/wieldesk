@@ -1,0 +1,127 @@
+import AppKit
+import Carbon
+import WieldeskCore
+
+/// The one way keys reach a session: from the event tap while the keyboard is
+/// captured, or from the window's own events where a tap is not possible. The
+/// tap swallows what it sees, so a key never comes both ways.
+///
+/// Events come on the tap's thread and everything else on the main one. The
+/// lock also covers sending, so that nothing can follow the key-ups of `stop`.
+final class KeyCapture: @unchecked Sendable {
+    private let lock = NSLock()
+    private let session: RemoteSession
+    private var tracker: KeyTracker
+    private var layout: KeyboardLayout?
+    /// Whether keys are the session's now, by whichever way.
+    private var isSending = false
+    private var tap: KeyTap?
+    private let onReleaseShortcut: @MainActor () -> Void
+
+    init(
+        session: RemoteSession,
+        releaseShortcut: KeyShortcut,
+        onReleaseShortcut: @escaping @MainActor () -> Void
+    ) {
+        self.session = session
+        self.onReleaseShortcut = onReleaseShortcut
+        tracker = KeyTracker(releaseShortcut: releaseShortcut)
+    }
+
+    /// Brings the tap and the key state in line with `state`.
+    /// - Returns: false if a tap was wanted and macOS refused it.
+    @MainActor
+    func apply(_ state: CaptureState) -> Bool {
+        guard state.sendsKeys else {
+            stop()
+            return true
+        }
+        let current = KeyboardLayout.current()
+        lock.withLock {
+            layout = current
+            isSending = true
+        }
+        if !state.wantsTap {
+            removeTap()
+        } else if tap == nil {
+            tap = KeyTap { [weak self] in self?.handle($0) ?? false }
+            return tap != nil
+        }
+        return true
+    }
+
+    @MainActor
+    func stop() {
+        removeTap()
+        lock.withLock {
+            tracker.releaseAll().forEach(session.send)
+            isSending = false
+        }
+    }
+
+    @MainActor
+    private func removeTap() {
+        tap?.invalidate()
+        tap = nil
+    }
+
+    /// A key event the window got.
+    /// - Returns: false if the event is not for the session.
+    @MainActor
+    func handleWindowEvent(_ event: NSEvent) -> Bool {
+        guard let cgEvent = event.cgEvent else { return false }
+        let isCommandHeld = event.modifierFlags.contains(.command)
+        return process(cgEvent.type, cgEvent, sendsUpAtOnce: isCommandHeld)
+    }
+
+    private func handle(_ input: KeyTap.Input) -> Bool {
+        switch input {
+        case .interrupted:
+            // Key-ups may have been missed. What is still held comes back with
+            // the next key's flags.
+            lock.withLock { tracker.releaseAll().forEach(session.send) }
+            return false
+        case .event(KeyTap.systemDefined, let event):
+            guard lock.withLock({ isSending }), let event = NSEvent(cgEvent: event) else { return false }
+            return MediaKey.isSwallowed(subtype: event.subtype.rawValue, data1: event.data1)
+        case .event(let type, let event):
+            return process(type, event, sendsUpAtOnce: false)
+        }
+    }
+
+    private func process(_ type: CGEventType, _ event: CGEvent, sendsUpAtOnce: Bool) -> Bool {
+        let keyCode = UInt16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
+        let flags = UInt(event.flags.rawValue)
+        let outcome: KeyTracker.Outcome? = lock.withLock {
+            guard isSending else { return nil }
+            let trackerEvent: KeyTracker.Event
+            switch type {
+            case .keyDown:
+                let text = layout?.text(
+                    keyCode: keyCode,
+                    isShifted: flags & ModifierBits.shift != 0,
+                    keyboardType: UInt32(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeyboardType))
+                )
+                trackerEvent = .down(
+                    RemoteKey(keyCode: keyCode, text: text),
+                    isRepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+                )
+            case .keyUp: trackerEvent = .up(keyCode: keyCode)
+            case .flagsChanged: trackerEvent = .modifier(keyCode: keyCode)
+            default: return nil
+            }
+            let outcome = tracker.handle(trackerEvent, flags: flags, sendsUpAtOnce: sendsUpAtOnce && type == .keyDown)
+            outcome.remote.forEach(session.send)
+            // Nothing may follow until the main thread has taken the tap away.
+            if outcome.isReleaseShortcut { isSending = false }
+            return outcome
+        }
+        guard let outcome else { return false }
+        if outcome.isReleaseShortcut {
+            DispatchQueue.main.async { [onReleaseShortcut] in
+                MainActor.assumeIsolated { onReleaseShortcut() }
+            }
+        }
+        return outcome.isSwallowed
+    }
+}

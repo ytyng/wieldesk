@@ -1,0 +1,60 @@
+name: Test
+
+# Has no job that needs secrets.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Show the toolchain
+        run: swift --version
+
+      - name: Validate the third-party notices
+        run: scripts/generate-third-party-notices.sh --check
+
+      # Optimized: a debug build takes minutes for the 4096-bit key exchange.
+      - name: Run tests
+        run: swift test -c release -Xswiftc -enable-testing
+
+      - name: Validate the pinned versions
+        run: git diff --exit-code Package.resolved
+
+  app:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Build the app
+        run: scripts/make-app.sh
+
+      - name: Start the app
+        run: scripts/smoke-test.sh smoke
+
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: smoke
+          path: smoke

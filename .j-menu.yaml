@@ -1,0 +1,14 @@
+menu:
+  - title: Build and install locally
+    help: Builds and signs Wieldesk with Developer ID, notarizes it using the cyberneura-notary Keychain profile, and verifies the stapled app before replacing and launching /Applications/Wieldesk.app.
+    shell: scripts/local-deploy.sh
+
+  - title: Build dist/Wieldesk.app
+    help: Ad-hoc signed, not installed. macOS asks for the permissions again after every build.
+    shell: scripts/make-app.sh && open dist/Wieldesk.app
+
+  - title: Test
+    shell: swift test
+
+  - title: Show the log
+    shell: log stream --level debug --style compact --predicate 'subsystem == "com.ytyng.wieldesk"'
