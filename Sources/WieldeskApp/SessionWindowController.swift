@@ -23,8 +23,14 @@ private final class SessionWindow: NSWindow {
 /// same window connects again.
 @MainActor
 final class SessionWindowController: NSWindowController, NSWindowDelegate, RemoteSessionDelegate {
-    private let connection: Connection
+    /// Stays the same whatever happens to the connection's name or its row.
+    let id: ConnectionRow.SessionID
+    private static var lastID = 0
+    private(set) var connection: Connection
+    /// The saved connection as it is now, for the next attempt.
+    private var savedConnection: Connection?
     private let releaseShortcut: KeyShortcut
+    private let onChange: () -> Void
     private let onClose: (SessionWindowController) -> Void
 
     private nonisolated let remoteView: RemoteView
@@ -45,6 +51,9 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private var hasFitted = false
     private var screenSize: CGSize?
+    private var phase = SessionStatus.Phase.connecting { didSet { reportChange() } }
+    private var reportedStatus: SessionStatus?
+    private var entersWhenRestored = false
     private var noteEnd = Date.distantPast
 
     private var fullScreen: FullScreenState
@@ -70,14 +79,18 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
     private var mayUseStoredPassword = true
     private var needsUsername = true
     private var pendingReply: ((RemoteCredential?) -> Void)?
-    private var isPrompting = false
+    private var isPrompting = false { didSet { reportChange() } }
 
     init(
         connection: Connection,
         releaseShortcut: KeyShortcut,
         startsInFullScreen: Bool,
+        onChange: @escaping () -> Void,
         onClose: @escaping (SessionWindowController) -> Void
     ) {
+        Self.lastID += 1
+        id = Self.lastID
+        self.onChange = onChange
         fullScreen = FullScreenState(startsWithFirstScreen: startsInFullScreen)
         self.connection = connection
         self.releaseShortcut = releaseShortcut
@@ -90,8 +103,6 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
             defer: false
         )
         super.init(window: window)
-        window.title = connection.name
-        window.subtitle = connection.address
         window.isReleasedWhenClosed = false
         // macOS's own full screen shows the local Dock at the edge, whatever the
         // app asks for. See enterFullScreen.
@@ -103,6 +114,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
         window.center()
         window.makeFirstResponder(remoteView)
         connectViews()
+        showTitle()
         connectGreenButton()
         observe()
         observeShortcut()
@@ -210,16 +222,29 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
         conditions.isReleasedByUser = false
         screenSize = nil
         show(message: "Connecting to \(connection.name)…", isBusy: true)
+        phase = .connecting
         session.connect()
     }
 
     @objc func reconnect(_ sender: Any?) {
         guard session == nil, !isPrompting else { return }
+        if let savedConnection {
+            if savedConnection.username != connection.username || savedConnection.password != connection.password {
+                credential = nil
+                mayUseStoredPassword = true
+            }
+            connection = savedConnection
+        }
         connect()
     }
 
     @objc func disconnect(_ sender: Any?) {
-        end()
+        // An answer to the question would connect again.
+        if isPrompting, let sheet = window?.attachedSheet {
+            window?.endSheet(sheet, returnCode: .cancel)
+        } else {
+            end()
+        }
     }
 
     /// Lets go of every key and button, then closes the connection.
@@ -242,6 +267,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
             break
         case .connected:
             conditions.isConnected = true
+            phase = .connected
             notice.isHidden = true
             if fullScreen.isOn { showWayOut() }
             if isCredentialToBeSaved, let credential, !PasswordStore.save(credential, for: connection) {
@@ -254,6 +280,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
             refresh()
             self.session = nil
             capture = nil
+            phase = failure == nil ? .disconnected : .failed
             // There is nothing to show any more, and the menu bar is needed.
             leaveFullScreen()
             // Too late for the server, but the library waits for an answer.
@@ -486,6 +513,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
         updateLocalInterface()
         showStatus()
         updateTimer()
+        reportChange()
     }
 
     private func updateLocalInterface() {
@@ -554,8 +582,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
         window.hasShadow = true
         window.backgroundColor = .windowBackgroundColor
         // macOS forgets them with the title bar.
-        window.title = connection.name
-        window.subtitle = connection.address
+        showTitle()
         connectGreenButton()
         window.setFrame(normalWindow.frame, display: true)
         // Its display may be gone by now.
@@ -572,7 +599,8 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
         let hadKeyboard = window?.isKeyWindow ?? false
         isChangingStyle = true
         window?.styleMask = style
-        if hadKeyboard { window?.makeKeyAndOrderFront(nil) }
+        // The change may have put this window in front.
+        if hadKeyboard { window?.makeKeyAndOrderFront(nil) } else { NSApp.keyWindow?.orderFront(nil) }
         window?.makeFirstResponder(remoteView)
         isChangingStyle = false
     }
@@ -596,8 +624,12 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
     /// window to another one.
     private func coverDisplay() {
         guard fullScreen.isOn, let window, let display = window.screen ?? NSScreen.main else { return }
-        if window.frame != display.frame { window.setFrame(display.frame, display: true) }
         updateScreenTop()
+        guard window.frame != display.frame else { return }
+        window.setFrame(display.frame, display: true)
+        updateScreenTop()
+        // Another display is covered now.
+        onChange()
     }
 
     /// Not from within a call of AppKit's that is still moving the window.
@@ -671,7 +703,71 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
         conditions.hasTapFailed = false
     }
 
+    // MARK: For the connection list
+
+    var status: SessionStatus {
+        SessionStatus(phase: phase, isFullScreen: fullScreen.isOn, hasSheet: conditions.hasSheet || isPrompting)
+    }
+
+    /// In screen coordinates, or nil in a normal window.
+    var coveredFrame: CGRect? { fullScreen.isOn ? window?.frame : nil }
+
+    private func reportChange() {
+        guard status != reportedStatus else { return }
+        reportedStatus = status
+        onChange()
+    }
+
+    /// The saved connection this session belongs to has changed, but not its
+    /// server. What it signs in with counts from the next attempt on.
+    func adopt(_ saved: Connection) {
+        savedConnection = saved
+        guard connection.name != saved.name else { return }
+        connection.name = saved.name
+        showTitle()
+        showStatus()
+    }
+
+    /// Gives the window the keyboard.
+    func bringToFront() {
+        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    func perform(_ action: SessionAction) {
+        switch action {
+        case .connect, .showWindow:
+            bringToFront()
+        case .enterFullScreen:
+            entersWhenRestored = window?.isMiniaturized ?? false
+            bringToFront()
+            if !entersWhenRestored { enterFullScreen() }
+        case .leaveFullScreen:
+            conditions.isReleasedByUser = true
+            leaveFullScreen()
+        case .disconnect:
+            disconnect(nil)
+        case .reconnect:
+            bringToFront()
+            reconnect(nil)
+        case .closeWindow:
+            window?.close()
+        }
+    }
+
+    private func showTitle() {
+        window?.title = connection.name
+        window?.subtitle = connection.address
+    }
+
     // MARK: Window
+
+    func windowDidDeminiaturize(_ notification: Notification) {
+        guard entersWhenRestored else { return }
+        entersWhenRestored = false
+        bringToFront()
+        enterFullScreen()
+    }
 
     func windowDidBecomeKey(_ notification: Notification) {
         // Leaving full screen with the keys released keeps them released.

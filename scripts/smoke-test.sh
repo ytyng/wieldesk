@@ -69,6 +69,15 @@ function run(codes) {
 }
 JS
 }
+key() { # code down|up: one half of a key press
+  osascript -l JavaScript - "$1" "$2" <<'JS'
+ObjC.import('CoreGraphics')
+function run([code, half]) {
+  $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateKeyboardEvent(null, +code, half === 'down'))
+  delay(0.05)
+}
+JS
+}
 press_release_shortcut() { press 59 58 55 53; }
 press_full_screen() { press 59 55 3; }
 
@@ -140,7 +149,13 @@ expect_dock without-a-session "$displays"
 [ "$failed" = 0 ] || { echo "Error: the Dock does not come out at all, so this proves nothing." >&2; exit 1; }
 
 # Started from here and not through open, the app may use this shell's
-# permission to control the Mac, if it has one. Then open makes it active.
+# permission to control the Mac, if it has one. A click on the remote screen
+# makes it active; open would bring up the connection list.
+read -r main_x main_y main_width main_height < "$OUT/displays.txt"
+click_remote_screen() {
+  "$OUT/pointer" click $((main_x + main_width / 2)) $((main_y + main_height / 2))
+}
+
 for mode in window full-screen; do
   arguments=(--connect "fake server")
   [ "$mode" = window ] || arguments+=(--full-screen)
@@ -148,7 +163,7 @@ for mode in window full-screen; do
   app=$!
   started+=("$app")
   sleep 3
-  open "$PWD/dist/Wieldesk.app"
+  click_remote_screen
   sleep 1
   screencapture -x "$OUT/$mode-start.png"
   sleep 1
@@ -169,6 +184,104 @@ for mode in window full-screen; do
   kill "$app"
   wait "$app" 2>/dev/null || true
 done
+# The connection list, with real clicks: the session covers the first display,
+# so the list has to be on the second.
+covers_display() {
+  app_log | sed -n 's/.*presentation:.*full screen \([a-z]*\),.*/\1/p' | tail -n 1
+}
+
+expect() { # what actual wanted
+  echo "list, $1: $2"
+  [ "$2" = "$3" ] || { echo "Error: $1 should be $3." >&2; failed=1; }
+}
+
+click_button() { # title
+  local display x y
+  read -r display x y < <("$OUT/pointer" find "$app" "$1" || true)
+  if [ "$display" = none ]; then
+    echo "Error: there is no button \"$1\" to press." >&2
+    failed=1
+    return
+  fi
+  expect "the display of \"$1\"" "$display" 1
+  "$OUT/pointer" click "$x" "$y"
+  sleep 1.5
+}
+
+list_shots() { screencapture -x "$OUT/manage-$1-0.png" "$OUT/manage-$1-1.png"; }
+count() { grep -c "$1" "$OUT/server.log" || true; }
+
+dist/Wieldesk.app/Contents/MacOS/wieldesk --connect localhost:5999 --full-screen 2> "$OUT/manage.log" &
+app=$!
+started+=("$app")
+sleep 4
+click_remote_screen
+sleep 1
+if [ "$(capture_state)" = captured ]; then
+  list_shots full-screen
+  key 0 down
+  # The first click only makes the list the active window.
+  click_button "Leave Full Screen"
+  key 0 up
+  expect "keys after a click on the list" "$(capture_state)" inactive
+  expect "held keys let go" "$(count 'key 0x0061 up')" "$(count 'key 0x0061 down')"
+  expect "full screen after that click" "$(covers_display)" true
+  click_button "Leave Full Screen"
+  expect "full screen after leaving" "$(covers_display)" false
+  expect "keys after leaving" "$(capture_state)" inactive
+  list_shots left
+  press 36
+  sleep 1.5
+  expect "keys after Return, which shows the window" "$(capture_state)" captured
+
+  # To the list through the Dock, as somebody does who cannot see it.
+  read -r x y w h < <(tail -n 1 "$OUT/displays.txt")
+  "$OUT/pointer" click $((x + 20)) $((y + h / 2))
+  sleep 1.5
+  "$OUT/pointer" push $((x + w / 2)) $((y + h - 1)) 2
+  list_shots dock
+  read -r _ x y < <("$OUT/pointer" find "$(pgrep -x Dock)" Wieldesk || true)
+  [ -n "${y:-}" ] && "$OUT/pointer" click "$x" "$y" || { echo "Error: no Dock icon." >&2; failed=1; }
+  sleep 2
+  expect "keys after the Dock icon" "$(capture_state)" inactive
+  list_shots dock-clicked
+  sent=$(count "screen sent")
+  press 36
+  sleep 1.5
+  expect "keys after Return in the list" "$(capture_state)" captured
+  expect "sessions" "$(count 'screen sent')" "$sent"
+else
+  echo "::warning::No permission here: the connection list was not tried with clicks."
+fi
+kill "$app"
+wait "$app" 2>/dev/null || true
+
+dist/Wieldesk.app/Contents/MacOS/wieldesk --connect localhost:5999 --full-screen 2> "$OUT/manage-end.log" &
+app=$!
+started+=("$app")
+sleep 4
+click_remote_screen
+sleep 1
+if [ "$(capture_state)" = captured ]; then
+  left=$(count "client left")
+  click_button Disconnect
+  expect "sessions ended by the first click" "$(count 'client left')" "$left"
+  click_button Disconnect
+  expect "sessions ended" "$(count 'client left')" $((left + 1))
+  expect "full screen after the end" "$(covers_display)" false
+  list_shots disconnected
+  sent=$(count "screen sent")
+  click_button Reconnect
+  sleep 2
+  expect "screens after Reconnect" "$(count 'screen sent')" $((sent + 1))
+  expect "keys after Reconnect" "$(capture_state)" captured
+  click_button "Enter Full Screen"
+  click_button "Enter Full Screen"
+  expect "full screen again" "$(covers_display)" true
+  expect "keys in full screen again" "$(capture_state)" captured
+fi
+kill "$app"
+wait "$app" 2>/dev/null || true
 kill "$second_display"
 sleep 2
 # Where no window comes up, whose tooltip would be in the pictures.

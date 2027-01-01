@@ -5,7 +5,11 @@ import WieldeskCore
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let store = ConfigurationStore(file: .standard)
     private let quitConfirmation = QuitConfirmation()
-    private lazy var list = ConnectionListController(store: store) { [weak self] in self?.connect(to: $0) }
+    private lazy var list = ConnectionListController(
+        store: store,
+        sessions: { [weak self] in self?.sessions ?? [] },
+        onConnect: { [weak self] in self?.connect(to: $0) }
+    )
     private var sessions: [SessionWindowController] = []
 
     func applicationWillFinishLaunching(_ notification: Notification) {
@@ -29,8 +33,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if !hasVisibleWindows { list.showWindow(nil) }
-        return true
+        // Also over open sessions: the list is the way to manage them without
+        // the keyboard.
+        list.reveal()
+        return false
     }
 
     /// Gives the key-ups and the goodbye of open sessions time to leave.
@@ -58,11 +64,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let controller = SessionWindowController(
             connection: connection,
             releaseShortcut: store.configuration.releaseShortcut,
-            startsInFullScreen: inFullScreen
-        ) { [weak self] closed in
-            self?.sessions.removeAll { $0 === closed }
-        }
+            startsInFullScreen: inFullScreen,
+            onChange: { [weak self] in self?.list.sessionsChanged() },
+            onClose: { [weak self] closed in
+                self?.sessions.removeAll { $0 === closed }
+                self?.list.sessionsChanged()
+            }
+        )
         sessions.append(controller)
+        list.sessionsChanged(selecting: controller.id)
         controller.start()
     }
 
@@ -70,10 +80,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func showAbout() { AboutWindow.show() }
     @objc func showLicenses() { LicenseWindow.show() }
-    @objc func showConnections() { list.showWindow(nil) }
+    @objc func showConnections() { list.reveal() }
 
     @objc func newConnection() {
-        list.showWindow(nil)
+        list.reveal()
         list.add()
     }
 

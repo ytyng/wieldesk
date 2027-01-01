@@ -57,6 +57,16 @@ pointer reaches the remote Dock at the edge. It comes back when you release the 
 This holds for the Dock on every display. A Dock that is always visible is left alone, except in full
 screen.
 
+### Managing sessions from the connection list
+
+The list shows the state of each connection. For the selected one, the buttons and the context menu show its
+window, enter or leave full screen, and disconnect. A session that ended keeps its window until you close it,
+and can be connected again. Return and the double click bring an open session to the front; there is only one
+session for each connection. A session started with `--connect` that is not saved is in the list while
+its window is open.
+
+Click the Dock icon, or press Command-0, to bring up the list.
+
 ### Full screen
 
 Control-Command-F, or the green button, shows the remote screen on the whole display, without the
@@ -70,6 +80,10 @@ screen an app cannot keep the Dock away. So Mission Control shows it among the o
 window back, and the keys stay on your Mac. A line over the remote screen says so at the start, and
 another one appears while keys are not captured. Control-Command-F goes to the remote computer like every
 other key. Wieldesk leaves full screen by itself when the connection ends.
+
+With a second display you can leave with the mouse too: when a session would cover the connection list, the
+list moves to a display that is free, and has a *Leave Full Screen* button. If you closed the list, click
+anything on the other display, and then the Dock icon.
 
 If the remote screen has as many pixels as the display, or as the window, each remote pixel is exactly
 one pixel of your Mac. Otherwise the picture is scaled to fit. On a display with a camera housing, the
