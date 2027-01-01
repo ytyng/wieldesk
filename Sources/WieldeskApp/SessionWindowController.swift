@@ -2,6 +2,15 @@ import AppKit
 import Carbon
 import WieldeskCore
 
+private final class SessionWindow: NSWindow {
+    var onToggleFullScreen: (() -> Void)?
+
+    override func toggleFullScreen(_ sender: Any?) {
+        onToggleFullScreen?()
+        super.toggleFullScreen(sender)
+    }
+}
+
 /// One window for one connection. It outlives its session: after a failure the
 /// same window connects again.
 @MainActor
@@ -32,6 +41,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
 
     private var startsInFullScreen: Bool
     private var fullScreen = FullScreenState()
+    private var leftAt = Date.distantPast
     private var shortcutMonitor: Any?
     /// A sheet that waits for the normal window.
     private var delayedPrompt: (() -> Void)?
@@ -62,7 +72,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
         self.releaseShortcut = releaseShortcut
         self.onClose = onClose
         remoteView = RemoteView(frame: .zero)
-        let window = NSWindow(
+        let window = SessionWindow(
             contentRect: NSRect(x: 0, y: 0, width: 800, height: 528),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
@@ -80,6 +90,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
         window.center()
         window.makeFirstResponder(remoteView)
         connectViews()
+        window.onToggleFullScreen = { [weak self] in self?.fullScreen.toggle() }
         observe()
         observeShortcut()
     }
@@ -405,14 +416,14 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
     }
 
     private func takesShortcut(_ event: NSEvent) -> Bool {
-        guard fullScreen.phase != .window,
+        guard fullScreen.isInvolved,
               releaseShortcut.matches(keyCode: event.keyCode, modifierBits: event.modifierFlags.rawValue) else {
             return false
         }
         let isOurs = event.window === window || event.window?.sheetParent === window
             || (event.window == nil && fullScreen.isChanging)
         guard isOurs else { return false }
-        releaseKeys()
+        if !event.isARepeat { releaseKeys() }
         return true
     }
 
@@ -496,6 +507,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
 
     func windowWillExitFullScreen(_ notification: Notification) {
         fullScreen.move(to: .leaving)
+        leftAt = .distantPast
     }
 
     func windowDidExitFullScreen(_ notification: Notification) {
@@ -536,6 +548,10 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
         guard fullScreen.hasToLeaveNow, let window, window.isVisible else { return }
         // A window with a sheet stays where it is. This goes on when it is gone.
         if let sheet = window.attachedSheet { return window.endSheet(sheet, returnCode: .cancel) }
+        // The animation begins a little later. A second toggle before that could
+        // undo the first, but one that macOS ignored has to be repeatable.
+        guard leftAt.timeIntervalSinceNow < -2 else { return }
+        leftAt = Date()
         window.toggleFullScreen(nil)
     }
 

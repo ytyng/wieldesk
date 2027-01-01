@@ -276,7 +276,10 @@ public struct ConfigurationFile {
         let underlying = context.underlyingError.map { error in
             (error as? YamlError).map { reason($0, showsText: showsText) } ?? "\(error)"
         }
-        let text = missing ?? underlying ?? context.debugDescription
+        // The other descriptions quote the value.
+        let hidden = (context.underlyingError as? YamlError).map { reason($0, showsText: false) }
+            ?? "The value is empty, not allowed, of the wrong type, or there twice."
+        let text = missing ?? (showsText ? underlying ?? context.debugDescription : hidden)
         return place.isEmpty ? text : "\(place): \(text)"
     }
 }

@@ -52,6 +52,10 @@ final class ConfigurationOverrideTests: XCTestCase {
             "connections:\n  - {name: a, password: hunter2}\n",
             "connections:\n  - {name: a, host: b, password: [hunter2]}\n",
             "connections:\n  - {name: a, host: b, password: hunter2, password: hunter2}\n",
+            "connections:\n  - {name: a, host: b, protocol: hunter2}\n",
+            "connections:\n  - {name: hunter2, host: b}\n  - {name: hunter2, host: c}\n",
+            "connections:\n  - {name: a, host: b, port: hunter2}\n",
+            "settings: {release_shortcut: hunter2}\n",
             "hunter2"
         ] {
             XCTAssertThrowsError(try override(yaml), yaml) { error in

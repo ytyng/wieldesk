@@ -147,17 +147,20 @@ echo "keys: $downs down, $ups up"
 [ "$downs" -gt 0 ] && [ "$downs" = "$ups" ] || { echo "Error: a key stayed down, or none came." >&2; failed=1; }
 stop_app
 
-# The shortcut in the middle of the animation.
-screens=$(grep -c "screen sent" "$OUT/checkerboard.log")
-start_full_screen
-for _ in $(seq 100); do
-  [ "$(grep -c "screen sent" "$OUT/checkerboard.log")" = "$screens" ] || break
-  sleep 0.1
+# The shortcut before and in the middle of the animation.
+for delay in 0 0.3 0.6; do
+  screens=$(grep -c "screen sent" "$OUT/checkerboard.log")
+  start_full_screen
+  for _ in $(seq 100); do
+    [ "$(grep -c "screen sent" "$OUT/checkerboard.log")" = "$screens" ] || break
+    sleep 0.1
+  done
+  sleep "$delay"
+  press_release_shortcut
+  sleep 5
+  must_have_left "animation-$delay"
+  stop_app
 done
-press_release_shortcut
-sleep 5
-must_have_left during-the-animation
-stop_app
 
 start_full_screen
 sleep 5

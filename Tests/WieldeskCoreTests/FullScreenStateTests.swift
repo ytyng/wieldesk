@@ -31,6 +31,39 @@ final class FullScreenStateTests: XCTestCase {
         XCTAssertFalse(state.isSettled)
     }
 
+    func testARequestBeforeTheAnimationBeginsIsNotLost() {
+        // Arrange
+        var state = FullScreenState()
+        state.toggle()
+
+        // Act
+        state.leave()
+        let isToggledInTheNormalWindow = state.hasToLeaveNow
+        state.move(to: .entering)
+        state.move(to: .fullScreen)
+
+        // Assert
+        XCTAssertFalse(isToggledInTheNormalWindow)
+        XCTAssertTrue(state.hasToLeaveNow)
+    }
+
+    func testEnteringThatNeverBeganDoesNotSpoilTheNextTime() {
+        // Arrange
+        var state = FullScreenState()
+        state.toggle()
+        state.leave()
+        let isSettledMeanwhile = state.isSettled
+
+        // Act
+        state.toggle()
+        state.move(to: .entering)
+        state.move(to: .fullScreen)
+
+        // Assert
+        XCTAssertTrue(isSettledMeanwhile)
+        XCTAssertFalse(state.hasToLeaveNow)
+    }
+
     func testARequestWhileLeavingDoesNotComeBackToFullScreen() {
         // Arrange
         var state = state(.entering, .fullScreen)
