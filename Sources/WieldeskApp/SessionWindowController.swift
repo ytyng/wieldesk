@@ -26,7 +26,8 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
     private var activeUntil = Date.distantPast
     private var timer: Timer?
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
-    private var hasShownScreen = false
+    private var hasFitted = false
+    private var screenSize: CGSize?
     private var noteEnd = Date.distantPast
 
     private var startsInFullScreen: Bool
@@ -337,24 +338,22 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
     func session(_ session: RemoteSession, didReplace framebuffer: RemoteFramebuffer) {
         guard session === self.session else { return }
         remoteView.show(framebuffer)
-        fitWindow(to: framebuffer)
-        guard startsInFullScreen else { return }
+        screenSize = CGSize(width: framebuffer.width, height: framebuffer.height)
+        guard startsInFullScreen, fullScreen.phase == .window else { return fitWindow() }
         startsInFullScreen = false
-        // Later, or the window comes back from full screen in its old size.
-        DispatchQueue.main.async { [weak self] in
-            guard let self, session === self.session, fullScreen.phase == .window else { return }
-            window?.toggleFullScreen(nil)
-        }
+        window?.toggleFullScreen(nil)
     }
 
-    /// Only for the first screen: after that the size is the user's choice.
-    private func fitWindow(to framebuffer: RemoteFramebuffer) {
-        guard !hasShownScreen, fullScreen.phase == .window, let window, let screen = window.screen ?? NSScreen.main else { return }
-        hasShownScreen = true
+    /// Only for the first screen: after that the size is the user's choice. A
+    /// window that was in full screen by then gets its size on leaving, because
+    /// macOS brings back the one from before.
+    private func fitWindow() {
+        guard !hasFitted, fullScreen.phase == .window, let screenSize, let window, let screen = window.screen ?? NSScreen.main else { return }
+        hasFitted = true
         let barHeight = statusBar.fittingSize.height
         let available = window.contentRect(forFrameRect: screen.visibleFrame).size
         var size = DisplayGeometry.initialSize(
-            screen: CGSize(width: framebuffer.width, height: framebuffer.height),
+            screen: screenSize,
             available: CGSize(width: available.width, height: available.height - barHeight),
             backingScale: window.backingScaleFactor
         )
@@ -512,6 +511,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
     private func becameNormal() {
         fullScreen.move(to: .window)
         layOut()
+        fitWindow()
         if window?.attachedSheet == nil { window?.makeFirstResponder(remoteView) }
         refresh()
         showDelayedPrompt()
