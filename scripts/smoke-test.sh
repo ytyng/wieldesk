@@ -220,13 +220,10 @@ sleep 1
 if [ "$(capture_state)" = captured ]; then
   list_shots full-screen
   key 0 down
-  # The first click only makes the list the active window.
   click_button "Leave Full Screen"
   key 0 up
   expect "keys after a click on the list" "$(capture_state)" inactive
-  expect "held keys let go" "$(count 'key 0x0061 up')" "$(count 'key 0x0061 down')"
-  expect "full screen after that click" "$(covers_display)" true
-  click_button "Leave Full Screen"
+  expect "held keys let go" "$(count 'key 0x0061 up')" 1
   expect "full screen after leaving" "$(covers_display)" false
   expect "keys after leaving" "$(capture_state)" inactive
   list_shots left
@@ -265,8 +262,6 @@ sleep 1
 if [ "$(capture_state)" = captured ]; then
   left=$(count "client left")
   click_button Disconnect
-  expect "sessions ended by the first click" "$(count 'client left')" "$left"
-  click_button Disconnect
   expect "sessions ended" "$(count 'client left')" $((left + 1))
   expect "full screen after the end" "$(covers_display)" false
   list_shots disconnected
@@ -275,7 +270,6 @@ if [ "$(capture_state)" = captured ]; then
   sleep 2
   expect "screens after Reconnect" "$(count 'screen sent')" $((sent + 1))
   expect "keys after Reconnect" "$(capture_state)" captured
-  click_button "Enter Full Screen"
   click_button "Enter Full Screen"
   expect "full screen again" "$(covers_display)" true
   expect "keys in full screen again" "$(capture_state)" captured

@@ -54,6 +54,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
     private var phase = SessionStatus.Phase.connecting { didSet { reportChange() } }
     private var reportedStatus: SessionStatus?
     private var entersWhenRestored = false
+    private var closesAfterSheet = false
     private var noteEnd = Date.distantPast
 
     private var fullScreen: FullScreenState
@@ -738,6 +739,9 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
         switch action {
         case .connect, .showWindow:
             bringToFront()
+            // The window may have been the active one already.
+            returned()
+            refresh()
         case .enterFullScreen:
             entersWhenRestored = window?.isMiniaturized ?? false
             bringToFront()
@@ -751,7 +755,10 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
             bringToFront()
             reconnect(nil)
         case .closeWindow:
-            window?.close()
+            // Whoever asked something gets an answer before the window is gone.
+            guard let sheet = window?.attachedSheet else { window?.close(); return }
+            closesAfterSheet = true
+            window?.endSheet(sheet, returnCode: .cancel)
         }
     }
 
@@ -790,6 +797,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
         // Not from within AppKit's own work on the sheet.
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
+            if closesAfterSheet { window?.close(); return }
             switch fullScreen.sheetEnded(hasScreen: screenSize != nil) {
             case .enter: enterFullScreen()
             case .leave: leaveFullScreen()
