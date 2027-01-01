@@ -18,7 +18,7 @@ Native macOS remote desktop client (Swift, AppKit, SwiftPM).
 - `KeyCapture` is the only sender of key events. While the tap runs, the window's own key events are ignored; without the tap they are the fallback, through the same `KeyTracker`.
 - The tap callback runs on its own thread. Nothing in it may wait for the main thread: macOS turns off a slow tap.
 - Every path that ends the capture must release the held keys on the remote computer.
-- Never log keys, clipboard text or credentials.
+- The app never logs keys, clipboard text or credentials. Only `scripts/fake-server.py` prints the keys it gets: that is its purpose.
 
 ## Commands
 

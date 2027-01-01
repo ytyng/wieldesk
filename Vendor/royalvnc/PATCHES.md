@@ -29,7 +29,8 @@ Every other change to a source file is marked `Wieldesk patch`:
 - `VNCFramebuffer.ColorMap.swift`, `ServerCutText.swift`: two messages of a broken or hostile server no
   longer crash the app.
 - `VNCConnection+Handshake.swift`: UltraVNC's MS-Logon II, with its 31-bit key, is never chosen.
-- `Queue.swift`: a lock. Input is queued on one thread and sent on another.
+- `Queue.swift`, `VNCConnection+Send.swift`: a lock, because input is queued on one thread and sent on
+  another, and a note of the message being written.
 - `VNCConnection+API.swift`: a wheel step is pressed and released; `isAppleRemoteDesktop`,
   `hasPendingMessages` and `sendCutText(_:)` are public.
 - `VNCConnection.swift`: CoRRE rectangles get the CoRRE decoder, not the one for RRE.

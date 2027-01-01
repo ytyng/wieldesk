@@ -3,7 +3,7 @@
 
     scripts/fake-server.py [PORT]     then: wieldesk --connect 127.0.0.1:PORT
 
-Serves one client at a time on the loopback interface, and prints what it receives.
+Serves one client at a time on the loopback interface, and prints every key it receives: do not type a real password into it.
 """
 import socket
 import struct

@@ -93,6 +93,7 @@ the app writes the file again, which drops its comments. Passwords never belong 
 - VNC encrypts at most the password, not the screen or the keys, and does not prove which computer
   answers. Across networks you do not trust, use a VPN or an SSH tunnel.
 - UltraVNC's MS-Logon is not supported, because its encryption is too weak for an account's password.
+- VNC servers that only speak version 3.3 of the protocol are not supported.
 - No sound, no choice of display, no file transfer.
 
 ## Development

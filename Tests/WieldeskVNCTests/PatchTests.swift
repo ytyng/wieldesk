@@ -73,6 +73,17 @@ final class PatchTests: XCTestCase {
         XCTAssertEqual(received, Array(0..<count))
     }
 
+    func testTheInputQueueIsBusyUntilTheLastElementIsDealtWith() {
+        let queue = Queue<Int>()
+        queue.enqueue(1)
+
+        XCTAssertEqual(queue.dequeue(), 1)
+        XCTAssertFalse(queue.isIdle)
+
+        queue.finishElement()
+        XCTAssertTrue(queue.isIdle)
+    }
+
     func testFailuresAreNamedForTheUser() {
         XCTAssertNil(VNCSession.failure(VNCError.authentication(.noAuthenticationDataProvided)))
         XCTAssertEqual(

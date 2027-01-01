@@ -68,6 +68,9 @@ private extension VNCConnection {
 			return
 		}
 
+		// Wieldesk patch: see hasPendingMessages.
+		defer { clientToServerMessageQueue.finishElement() }
+
 		try await sendMessage(message)
 	}
 

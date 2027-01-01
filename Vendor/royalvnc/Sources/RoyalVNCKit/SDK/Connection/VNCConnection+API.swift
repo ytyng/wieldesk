@@ -157,9 +157,9 @@ public extension VNCConnection {
 		state.isAppleRemoteDesktop
 	}
 
-	/// Whether input is still waiting to be written to the network.
+	/// Whether input is still waiting to be written to the network, or being written.
 	var hasPendingMessages: Bool {
-		!clientToServerMessageQueue.isEmpty
+		!clientToServerMessageQueue.isIdle
 	}
 
 	/// Sends text as the server's clipboard. Characters outside ISO Latin-1
