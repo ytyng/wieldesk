@@ -44,7 +44,8 @@ The line above the remote screen always says where your keys go:
 | Keys stay on this Mac | You released them, or the window is not active. |
 | Keys are not captured | A permission is missing, or another app uses secure input. Normal typing still reaches the remote computer, but the local Mac reacts to its shortcuts too. |
 
-**Control-Option-Command-Escape releases the keys.** Click the remote screen to send them again.
+**Control-Option-Command-Escape releases the keys**, and leaves full screen. Click the remote screen to
+send them again.
 Held keys are let go on the remote computer when you release them or leave the window.
 
 Text on the clipboard is shared in both directions while the session window is active. Text that a
@@ -55,10 +56,10 @@ password manager marks as concealed is not sent.
 Control-Command-F, or the green button, shows the remote screen on the whole display, without the
 local menu bar and Dock, even with the pointer at the edge. Other displays stay usable.
 
-**To leave, release the keys with Control-Option-Command-Escape, then press Control-Command-F.** While the
-keys are captured, Control-Command-F goes to the remote computer like every other key. A line over the
-remote screen names both shortcuts at the start, and comes back while keys are not captured. Wieldesk
-leaves full screen by itself when the connection ends.
+**To leave, press Control-Option-Command-Escape**, or the `release_shortcut` you configured. You get the normal
+window back, and the keys stay on your Mac. A line over the remote screen says so at the start, and
+another one appears while keys are not captured. Control-Command-F goes to the remote computer like every
+other key. Wieldesk leaves full screen by itself when the connection ends.
 
 If the remote screen has as many pixels as the display, or as the window, each remote pixel is exactly
 one pixel of your Mac. Otherwise the picture is scaled to fit. On a display with a camera housing, the

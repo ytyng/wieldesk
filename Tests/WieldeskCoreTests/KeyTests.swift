@@ -7,7 +7,7 @@ final class KeyTests: XCTestCase {
             XCTAssertEqual(try XCTUnwrap(KeyShortcut(text)).text, text)
         }
         XCTAssertEqual(KeyShortcut("Ctrl + Alt + Cmd + Escape"), .defaultRelease)
-        XCTAssertEqual(KeyShortcut.defaultRelease.symbols, "⌃⌥⌘⎋")
+        XCTAssertEqual(KeyShortcut.defaultRelease.symbols, "⌃⌥⌘Esc")
     }
 
     func testShortcutsThatWouldBreakTypingAreRefused() {

@@ -38,7 +38,7 @@ public struct KeyShortcut: Equatable, Sendable {
         return (names + [Self.key(keyCode)?.name ?? "?"]).joined(separator: "+")
     }
 
-    /// The form of a menu, "⌃⌥⌘⎋".
+    /// The form of a menu, "⌃⌥⌘Esc".
     public var symbols: String {
         Self.modifierNames.filter { modifiers & $0.bit != 0 }.map(\.symbol).joined()
             + (Self.key(keyCode)?.symbol ?? "?")
@@ -61,7 +61,7 @@ public struct KeyShortcut: Equatable, Sendable {
 
     /// Letters and digits are positions on a US keyboard.
     private static let keys: [(name: String, symbol: String, keyCode: UInt16)] = [
-        ("escape", "⎋", 53), ("return", "↩", 36), ("space", "Space", 49), ("tab", "⇥", 48),
+        ("escape", "Esc", 53), ("return", "↩", 36), ("space", "Space", 49), ("tab", "⇥", 48),
         ("delete", "⌫", 51), ("left", "←", 123), ("right", "→", 124), ("down", "↓", 125), ("up", "↑", 126)
     ] + [
         ("a", 0), ("b", 11), ("c", 8), ("d", 2), ("e", 14), ("f", 3), ("g", 5), ("h", 4), ("i", 34),
