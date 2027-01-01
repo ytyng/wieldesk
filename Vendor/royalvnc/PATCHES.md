@@ -32,6 +32,7 @@ Every other change to a source file is marked `Wieldesk patch`:
 - `Queue.swift`: a lock. Input is queued on one thread and sent on another.
 - `VNCConnection+API.swift`: a wheel step is pressed and released; `isAppleRemoteDesktop`,
   `hasPendingMessages` and `sendCutText(_:)` are public.
+- `VNCConnection.swift`: CoRRE rectangles get the CoRRE decoder, not the one for RRE.
 - `VNCConnection.swift`, `VNCConnection+Receive.swift`: `onServerCutText` hands over the server's
   clipboard without writing to the general pasteboard.
 

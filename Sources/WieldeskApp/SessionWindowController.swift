@@ -344,7 +344,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
             state = CaptureState(conditions)
             _ = capture?.apply(state)
         }
-        if state.sendsKeys, !captureState.sendsKeys, let session, !clipboard.send(to: session) {
+        if state.sendsKeys, let session, !clipboard.send(to: session) {
             show(note: "The clipboard was not sent: it has characters this protocol cannot carry.")
         }
         if !state.sendsKeys, captureState.sendsKeys {
