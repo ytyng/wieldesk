@@ -342,7 +342,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
         startsInFullScreen = false
         // Later, or the window comes back from full screen in its old size.
         DispatchQueue.main.async { [weak self] in
-            guard let self, conditions.isConnected, fullScreen.phase == .window else { return }
+            guard let self, session != nil, fullScreen.phase == .window else { return }
             window?.toggleFullScreen(nil)
         }
     }
