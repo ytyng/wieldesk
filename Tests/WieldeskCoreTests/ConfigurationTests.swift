@@ -116,6 +116,25 @@ final class ConfigurationTests: XCTestCase {
         XCTAssertFalse(reason.contains("hunter2"))
     }
 
+    func testThePasswordOfAConnectionIsNeverWritten() throws {
+        try file.update { $0.connections = [Connection(name: "a", host: "b", password: "hunter2")] }
+
+        XCTAssertFalse(try String(contentsOf: file.url, encoding: .utf8).contains("hunter2"))
+    }
+
+    func testTheOverrideCommandsSurviveAnUpdate() throws {
+        // Arrange
+        try write("config_override_command: op read \"op://a/b c\"\nconfig_override_write_command: store -\n")
+
+        // Act
+        try file.update { $0.connections = [] }
+
+        // Assert
+        XCTAssertEqual(try file.load().overrideCommand, "op read \"op://a/b c\"")
+        XCTAssertEqual(try file.load().overrideWriteCommand, "store -")
+        XCTAssertTrue(try reasonForRefusing("config_override_command: \"\"\n").contains("empty"))
+    }
+
     func testASymbolicLinkIsWrittenThrough() throws {
         // Arrange
         let real = folder.appendingPathComponent("dotfiles.yaml")

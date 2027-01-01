@@ -4,7 +4,7 @@ Native macOS remote desktop client (Swift, AppKit, SwiftPM).
 
 - Everything in this repository is written in English: code, comments, UI, commits, pull requests.
 - Protocol code stays behind a protocol-neutral session interface. The UI and the keyboard capture must not depend on VNC types, because RDP and others will be added.
-- Settings live in `~/.config/wieldesk/config.yaml`. Passwords never go there; they belong in the Keychain.
+- Settings live in `~/.config/wieldesk/config.yaml`. Passwords never go there; they belong in the Keychain, or in the YAML of `config_override_command` (1Password), which is only ever held in memory. Errors about that YAML or its commands must not show its text.
 
 ## Structure
 

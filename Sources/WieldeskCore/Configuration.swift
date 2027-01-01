@@ -23,19 +23,24 @@ public struct Connection: Equatable, Sendable {
     public var host: String
     public var port: Int
     public var username: String
+    /// Only for a connection from `config_override_command`, and never written
+    /// to the configuration file.
+    public var password: String?
 
     public init(
         name: String,
         protocol: RemoteProtocol = .vnc,
         host: String,
         port: Int? = nil,
-        username: String = ""
+        username: String = "",
+        password: String? = nil
     ) {
         self.name = name
         self.protocol = `protocol`
         self.host = host
         self.port = port ?? `protocol`.defaultPort
         self.username = username
+        self.password = password
     }
 
     /// The host, with the port if it is not the usual one.
@@ -59,6 +64,10 @@ public struct Connection: Equatable, Sendable {
     }
 }
 
+extension CodingUserInfoKey {
+    static let allowsPasswords = CodingUserInfoKey(rawValue: "allowsPasswords")!
+}
+
 extension Connection: Codable {
     private enum CodingKeys: String, CodingKey {
         case name, `protocol`, host, port, username, password
@@ -69,8 +78,11 @@ extension Connection: Codable {
         func refuse(_ reason: String) -> DecodingError {
             .dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: reason))
         }
-        guard !values.contains(.password) else {
-            throw refuse("Passwords do not belong in this file. Remove it; Wieldesk asks and keeps it in the Keychain.")
+        guard !values.contains(.password) || decoder.userInfo[.allowsPasswords] != nil else {
+            throw refuse(
+                "Passwords do not belong in this file. Remove it: Wieldesk asks and keeps it in the Keychain, "
+                    + "or takes it from config_override_command."
+            )
         }
         let name = try values.decode(String.self, forKey: .name)
         let protocolName = try values.decodeIfPresent(String.self, forKey: .protocol) ?? RemoteProtocol.vnc.rawValue
@@ -82,7 +94,8 @@ extension Connection: Codable {
             protocol: known,
             host: try values.decode(String.self, forKey: .host),
             port: try values.decodeIfPresent(Int.self, forKey: .port),
-            username: try values.decodeIfPresent(String.self, forKey: .username) ?? ""
+            username: try values.decodeIfPresent(String.self, forKey: .username) ?? "",
+            password: try values.decodeIfPresent(String.self, forKey: .password)
         )
         if let problem { throw refuse(problem) }
     }
@@ -94,12 +107,17 @@ extension Connection: Codable {
         try values.encode(host, forKey: .host)
         try values.encode(port, forKey: .port)
         if !username.isEmpty { try values.encode(username, forKey: .username) }
+        if encoder.userInfo[.allowsPasswords] != nil { try values.encodeIfPresent(password, forKey: .password) }
     }
 }
 
 public struct Configuration: Equatable, Sendable {
     public var releaseShortcut = KeyShortcut.defaultRelease
     public var connections: [Connection] = []
+    /// Prints YAML that replaces parts of this configuration.
+    public var overrideCommand: String?
+    /// Stores that YAML again; it gets it on its standard input.
+    public var overrideWriteCommand: String?
 
     public init() {}
 }
@@ -107,6 +125,8 @@ public struct Configuration: Equatable, Sendable {
 extension Configuration: Codable {
     private enum CodingKeys: String, CodingKey {
         case settings, connections
+        case overrideCommand = "config_override_command"
+        case overrideWriteCommand = "config_override_write_command"
     }
 
     private enum SettingsKeys: String, CodingKey {
@@ -122,6 +142,14 @@ extension Configuration: Codable {
                 forKey: .connections,
                 in: values,
                 debugDescription: "Two connections are named \"\(connection.name)\"."
+            )
+        }
+        overrideCommand = try values.decodeIfPresent(String.self, forKey: .overrideCommand)
+        overrideWriteCommand = try values.decodeIfPresent(String.self, forKey: .overrideWriteCommand)
+        for (key, command) in [(CodingKeys.overrideCommand, overrideCommand), (.overrideWriteCommand, overrideWriteCommand)] {
+            guard let command, SettingCommand.split(command)?.first == nil else { continue }
+            throw DecodingError.dataCorruptedError(
+                forKey: key, in: values, debugDescription: "It is empty, or a quote is not closed."
             )
         }
         guard values.contains(.settings), try !values.decodeNil(forKey: .settings) else { return }
@@ -142,6 +170,8 @@ extension Configuration: Codable {
         var values = encoder.container(keyedBy: CodingKeys.self)
         var settings = values.nestedContainer(keyedBy: SettingsKeys.self, forKey: .settings)
         try settings.encode(releaseShortcut.text, forKey: .releaseShortcut)
+        try values.encodeIfPresent(overrideCommand, forKey: .overrideCommand)
+        try values.encodeIfPresent(overrideWriteCommand, forKey: .overrideWriteCommand)
         try values.encode(connections, forKey: .connections)
     }
 }
@@ -149,9 +179,11 @@ extension Configuration: Codable {
 public struct ConfigurationError: LocalizedError, Equatable {
     public let path: String
     public let reason: String
+    var isFile = true
 
     public var errorDescription: String? {
-        "The configuration file cannot be read.\n\(path)\n\(reason)"
+        let what = isFile ? "The configuration file" : "What config_override_command printed"
+        return "\(what) cannot be read.\n\(path)\n\(reason)"
     }
 }
 
@@ -185,9 +217,9 @@ public struct ConfigurationFile {
             guard try Yams.compose(yaml: text) != nil else { return Configuration() }
             return try YAMLDecoder().decode(Configuration.self, from: text)
         } catch let error as DecodingError {
-            throw ConfigurationError(path: url.path, reason: Self.reason(error))
+            throw ConfigurationError(path: url.path, reason: Self.reason(error, showsText: true))
         } catch let error as YamlError {
-            throw ConfigurationError(path: url.path, reason: "\(error)")
+            throw ConfigurationError(path: url.path, reason: Self.reason(error, showsText: true))
         }
     }
 
@@ -212,7 +244,20 @@ public struct ConfigurationFile {
         return configuration
     }
 
-    private static func reason(_ error: DecodingError) -> String {
+    /// - Parameter showsText: false keeps the lines around the error out, which
+    ///   may have passwords in them.
+    static func reason(_ error: YamlError, showsText: Bool) -> String {
+        if showsText { return "\(error)" }
+        switch error {
+        case .scanner(_, let problem, let mark, _), .parser(_, let problem, let mark, _),
+             .composer(_, let problem, let mark, _):
+            return "line \(mark.line), column \(mark.column): \(problem)"
+        default:
+            return "It is not valid YAML."
+        }
+    }
+
+    static func reason(_ error: DecodingError, showsText: Bool) -> String {
         let context: DecodingError.Context
         var missing: String?
         switch error {
@@ -228,7 +273,10 @@ public struct ConfigurationFile {
             key.intValue.map { "item \($0 + 1)" } ?? key.stringValue
         }.joined(separator: " > ")
         // A syntax error arrives wrapped, and the wrapper only says "invalid".
-        let text = missing ?? context.underlyingError.map { "\($0)" } ?? context.debugDescription
+        let underlying = context.underlyingError.map { error in
+            (error as? YamlError).map { reason($0, showsText: showsText) } ?? "\(error)"
+        }
+        let text = missing ?? underlying ?? context.debugDescription
         return place.isEmpty ? text : "\(place): \(text)"
     }
 }

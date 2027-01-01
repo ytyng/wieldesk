@@ -76,8 +76,52 @@ connections:
 `return`, `space`, `tab`, `delete`, `left`, `right`, `up` and `down`. A changed shortcut applies to the
 next session.
 
+### Keeping the connections and passwords in 1Password
+
+Two commands in `config.yaml` move the connection list, with its passwords, to a place of your choice.
+With a 1Password Document item and the [1Password CLI](https://developer.1password.com/docs/cli/):
+
+1. Turn on *Integrate with 1Password CLI* in the developer settings of the 1Password app, and make the item:
+
+   ```sh
+   echo 'connections: []' | op document create - --title wieldesk-config --file-name config.yaml --vault Private
+   ```
+
+2. Put both commands in `~/.config/wieldesk/config.yaml`:
+
+   ```yaml
+   config_override_command: op document get wieldesk-config --vault Private
+   config_override_write_command: op document edit wieldesk-config --vault Private -
+   ```
+
+3. Start Wieldesk and add your connections, now with a field for the password. The stored YAML looks like this:
+
+   ```yaml
+   connections:
+     - name: Studio
+       protocol: vnc
+       host: studio.local
+       port: 5900
+       username: me
+       password: secret
+   ```
+
+How it works:
+
+- `config_override_command` prints YAML. Its `connections` and its `settings` > `release_shortcut` replace those
+  of the file. It runs once at the start, and again when you press *Reload*.
+- `config_override_write_command` gets the changed YAML on its standard input. Without it the list is
+  read-only. Before saving, Wieldesk reads the YAML again and stops if it was changed somewhere else;
+  afterwards it verifies that the change is there. So 1Password may ask more than once.
+- Saving keeps other keys of the YAML, but not its comments.
+- The commands run without a shell: no pipes, variables or `~`. They have 60 seconds.
+- Only the local file can name the commands. The passwords stay in memory and are not copied to the
+  Keychain. A connection without a password still asks, and can use the Keychain.
+- For a server that asks only for a password, leave the user name empty.
+
 Wieldesk never writes a file it cannot read, and says what is wrong with it. Saving a connection in
-the app writes the file again, which drops its comments. Passwords never belong in this file.
+the app writes the file again, which drops its comments. Passwords never belong in this file; it is
+refused if it has one.
 
 ## Limits
 

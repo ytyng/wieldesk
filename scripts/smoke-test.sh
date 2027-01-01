@@ -16,14 +16,18 @@ CONFIG="$HOME/.config/wieldesk/config.yaml"
 started=()
 trap 'kill "${started[@]}" 2>/dev/null || true; rm -f "$CONFIG"' EXIT
 mkdir -p "$(dirname "$CONFIG")"
-cat > "$CONFIG" <<'YAML'
-settings:
-  release_shortcut: control+option+command+escape
+# The connection comes from a command, as it would from 1Password.
+cat > "$OUT/connections.yaml" <<'YAML'
 connections:
   - name: fake server
     protocol: vnc
     host: 127.0.0.1
     port: 5999
+YAML
+cat > "$CONFIG" <<YAML
+settings:
+  release_shortcut: control+option+command+escape
+config_override_command: cat "$PWD/$OUT/connections.yaml"
 YAML
 
 python3 scripts/fake-server.py 5999 > "$OUT/server.log" &

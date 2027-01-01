@@ -36,7 +36,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
     /// saved password to replace.
     private var wantsSaving = false
     /// False once a password was refused, so that it is not tried forever.
-    private var mayUseKeychain = true
+    private var mayUseStoredPassword = true
     private var needsUsername = true
     private var pendingReply: ((RemoteCredential?) -> Void)?
     private var isPrompting = false
@@ -217,7 +217,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
         show(message: failure.title(host: connection.host), advice: failure.advice)
         if failure.kind == .authentication {
             credential = nil
-            mayUseKeychain = false
+            mayUseStoredPassword = false
             prompt(message: failure.title(host: connection.host))
         }
     }
@@ -229,9 +229,13 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
     ) {
         guard session === self.session else { return reply(nil) }
         self.needsUsername = needsUsername
-        if credential == nil, mayUseKeychain {
-            credential = PasswordStore.credential(for: connection)
-            wantsSaving = credential != nil
+        if credential == nil, mayUseStoredPassword {
+            if let password = connection.password {
+                credential = RemoteCredential(username: connection.username, password: password)
+            } else {
+                credential = PasswordStore.credential(for: connection)
+                wantsSaving = credential != nil
+            }
         }
         // A server that suddenly wants only a password is not the one this
         // account was meant for.
@@ -254,6 +258,8 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
             needsUsername: needsUsername,
             username: connection.username,
             wantsSaving: wantsSaving,
+            // A second copy in the Keychain would never be looked at.
+            canSave: connection.password == nil,
             message: message
         ) { [weak self] in self?.prompted($0) }
     }

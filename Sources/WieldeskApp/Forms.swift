@@ -15,6 +15,7 @@ enum Forms {
         needsUsername: Bool,
         username: String,
         wantsSaving: Bool,
+        canSave: Bool,
         message: String?,
         completion: @escaping (CredentialAnswer?) -> Void
     ) {
@@ -30,28 +31,34 @@ enum Forms {
         let save = NSButton(checkboxWithTitle: "Remember in the Keychain", target: nil, action: nil)
         save.state = wantsSaving ? .on : .off
         var rows: [[NSView]] = needsUsername ? [[label("User name:"), name]] : []
-        rows += [[label("Password:"), password], [NSGridCell.emptyContentView, save]]
+        rows.append([label("Password:"), password])
+        if canSave { rows.append([NSGridCell.emptyContentView, save]) }
         alert.accessoryView = grid(rows)
         alert.window.initialFirstResponder = needsUsername && username.isEmpty ? name : password
         alert.beginSheetModal(for: window) { response in
             guard response == .alertFirstButtonReturn else { return completion(nil) }
             completion(CredentialAnswer(
                 credential: RemoteCredential(username: needsUsername ? name.stringValue : "", password: password.stringValue),
-                isToBeSaved: save.state == .on
+                isToBeSaved: canSave && save.state == .on
             ))
         }
     }
 
-    /// - Parameter submit: returns what is wrong, and the form stays open.
+    /// - Parameters:
+    ///   - keepsPassword: whether the password is stored with the connection.
+    ///   - submit: returns what is wrong, and the form opens again.
     static func edit(
         _ connection: Connection?,
         on window: NSWindow,
+        keepsPassword: Bool,
         problem: String? = nil,
-        submit: @escaping (Connection) -> String?
+        submit: @escaping (Connection) async -> String?
     ) {
         let alert = NSAlert()
         alert.messageText = connection == nil || problem != nil ? "Connection" : "Edit \(connection!.name)"
-        alert.informativeText = problem ?? "The password is asked for when you connect."
+        alert.informativeText = problem ?? (keepsPassword
+            ? "Without a password here, it is asked for when you connect."
+            : "The password is asked for when you connect.")
         if problem != nil { alert.alertStyle = .critical }
         alert.addButton(withTitle: "Save")
         alert.addButton(withTitle: "Cancel")
@@ -67,10 +74,12 @@ enum Forms {
         port.placeholderString = String(current.defaultPort)
         let username = NSTextField(string: connection?.username ?? "")
         username.placeholderString = "Optional"
+        let password = NSSecureTextField(string: connection?.password ?? "")
+        password.placeholderString = "Optional"
         alert.accessoryView = grid([
             [label("Name:"), name], [label("Protocol:"), kind], [label("Host:"), host],
             [label("Port:"), port], [label("User name:"), username]
-        ])
+        ] + (keepsPassword ? [[label("Password:"), password]] : []))
         alert.window.initialFirstResponder = host
         alert.beginSheetModal(for: window) { response in
             guard response == .alertFirstButtonReturn else { return }
@@ -81,12 +90,16 @@ enum Forms {
                 host: trimmed(host),
                 // 0 is refused as a port below.
                 port: trimmed(port).isEmpty ? nil : Int(trimmed(port)) ?? 0,
-                username: trimmed(username)
+                username: trimmed(username),
+                password: password.stringValue.isEmpty ? nil : password.stringValue
             )
-            guard let problem = edited.problem ?? submit(edited) else { return }
-            // The alert has closed itself; the next one has the same content.
-            DispatchQueue.main.async {
-                edit(edited, on: window, problem: problem, submit: submit)
+            // By the time the task runs the alert has closed itself; the next one
+            // has the same content.
+            Task { @MainActor in
+                var problem = edited.problem
+                if problem == nil { problem = await submit(edited) }
+                guard let problem else { return }
+                edit(edited, on: window, keepsPassword: keepsPassword, problem: problem, submit: submit)
             }
         }
     }

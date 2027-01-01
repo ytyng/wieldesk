@@ -4,21 +4,21 @@ import WieldeskCore
 /// The first window: the saved connections.
 @MainActor
 final class ConnectionListController: NSWindowController, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate {
-    private let file: ConfigurationFile
+    private let store: ConfigurationStore
     private let onConnect: (Connection) -> Void
     private var connections: [Connection] = []
-    private var hasValidFile = true
 
     private let table = NSTableView()
     private let problem = NSTextField(wrappingLabelWithString: "")
     private let empty = NSTextField(labelWithString: "No connections yet. Add one to begin.")
     private lazy var connectButton = NSButton(title: "Connect", target: self, action: #selector(connect))
     private lazy var addButton = NSButton(title: "Add…", target: self, action: #selector(add))
-    private lazy var editButton = NSButton(title: "Edit…", target: self, action: #selector(edit))
+    private lazy var editButton = NSButton(title: "Edit…", target: self, action: #selector(editSelection))
     private lazy var deleteButton = NSButton(title: "Delete…", target: self, action: #selector(deleteConnection))
+    private lazy var reloadButton = NSButton(title: "Reload", target: self, action: #selector(reload))
 
-    init(file: ConfigurationFile, onConnect: @escaping (Connection) -> Void) {
-        self.file = file
+    init(store: ConfigurationStore, onConnect: @escaping (Connection) -> Void) {
+        self.store = store
         self.onConnect = onConnect
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 520, height: 340),
@@ -33,7 +33,7 @@ final class ConnectionListController: NSWindowController, NSWindowDelegate, NSTa
         window.delegate = self
         window.contentView = makeContent()
         window.center()
-        reload()
+        store.onChange = { [weak self] in self?.show() }
     }
 
     @available(*, unavailable)
@@ -60,7 +60,7 @@ final class ConnectionListController: NSWindowController, NSWindowDelegate, NSTa
         problem.isSelectable = true
         empty.textColor = .secondaryLabelColor
         connectButton.keyEquivalent = "\r"
-        let buttons = NSStackView(views: [addButton, editButton, deleteButton, NSView(), connectButton])
+        let buttons = NSStackView(views: [addButton, editButton, deleteButton, reloadButton, NSView(), connectButton])
         let stack = NSStackView(views: [problem, scroll, buttons])
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -84,23 +84,24 @@ final class ConnectionListController: NSWindowController, NSWindowDelegate, NSTa
         return content
     }
 
-    private func reload() {
+    private func show() {
         let selected = selection?.name
-        do {
-            connections = try file.load().connections
-            hasValidFile = true
-            problem.isHidden = true
-        } catch {
-            connections = []
-            hasValidFile = false
-            problem.stringValue = error.localizedDescription
-            problem.isHidden = false
-        }
+        connections = store.configuration.connections
+        problem.stringValue = store.problem ?? ""
+        problem.isHidden = store.problem == nil
         table.reloadData()
         let row = connections.firstIndex { $0.name == selected } ?? (connections.isEmpty ? nil : 0)
         if let row { table.selectRowIndexes([row], byExtendingSelection: false) }
-        empty.isHidden = !connections.isEmpty || !hasValidFile
+        empty.stringValue = store.isFetching
+            ? "Reading the connections… 1Password may ask you to approve."
+            : "No connections yet. Add one to begin."
+        empty.isHidden = !connections.isEmpty || store.problem != nil
+        window?.subtitle = store.isSaving ? "Saving…" : ""
         updateButtons()
+    }
+
+    @objc func reload() {
+        store.reload(fetchesAgain: true)
     }
 
     private var selection: Connection? {
@@ -108,13 +109,19 @@ final class ConnectionListController: NSWindowController, NSWindowDelegate, NSTa
     }
 
     private func updateButtons() {
-        addButton.isEnabled = hasValidFile
-        [connectButton, editButton, deleteButton].forEach { $0.isEnabled = selection != nil }
+        addButton.isEnabled = store.canEdit
+        [editButton, deleteButton].forEach { $0.isEnabled = store.canEdit && selection != nil }
+        connectButton.isEnabled = selection != nil
+        reloadButton.isHidden = !store.isExternal
+        reloadButton.isEnabled = !store.isFetching && !store.isSaving
+        let reason = store.isExternal && store.configuration.overrideWriteCommand == nil
+            ? "Set config_override_write_command to change the connections here." : nil
+        [addButton, editButton, deleteButton].forEach { $0.toolTip = reason }
     }
 
     /// The file may have been edited by hand meanwhile.
     func windowDidBecomeKey(_ notification: Notification) {
-        reload()
+        store.reload()
     }
 
     // MARK: Actions
@@ -124,60 +131,65 @@ final class ConnectionListController: NSWindowController, NSWindowDelegate, NSTa
     }
 
     @objc func add() {
-        guard let window, window.attachedSheet == nil, hasValidFile else { return }
-        Forms.edit(nil, on: window) { [weak self] in self?.save($0, replacing: nil) }
+        openForm(for: nil)
     }
 
-    @objc private func edit() {
-        guard let window, let selection else { return }
-        Forms.edit(selection, on: window) { [weak self] in self?.save($0, replacing: selection) }
+    @objc private func editSelection() {
+        if let selection { openForm(for: selection) }
+    }
+
+    private func openForm(for old: Connection?) {
+        guard let window, window.attachedSheet == nil, store.canEdit else { return }
+        Forms.edit(old, on: window, keepsPassword: store.isExternal) { [weak self] in
+            await self?.save($0, replacing: old)
+        }
     }
 
     /// - Returns: what is wrong, or nil.
-    private func save(_ connection: Connection, replacing old: Connection?) -> String? {
-        do {
-            let others = try file.load().connections.filter { $0.name != old?.name }
-            if others.contains(where: { $0.name == connection.name }) {
-                return "There is already a connection named \"\(connection.name)\"."
-            }
-            try file.update { configuration in
-                if let index = configuration.connections.firstIndex(where: { $0.name == old?.name }) {
-                    configuration.connections[index] = connection
-                } else {
-                    configuration.connections.append(connection)
-                }
-            }
-            if let old { forgetPassword(of: old) }
-            reload()
-            return nil
-        } catch {
-            return error.localizedDescription
+    private func save(_ connection: Connection, replacing old: Connection?) async -> String? {
+        store.reload()
+        if store.configuration.connections.contains(where: { $0.name == connection.name && $0.name != old?.name }) {
+            return "There is already a connection named \"\(connection.name)\"."
         }
+        let problem = await store.update { connections in
+            if let index = connections.firstIndex(where: { $0.name == old?.name }) {
+                connections[index] = connection
+            } else {
+                connections.append(connection)
+            }
+        }
+        if problem == nil, let old { forgetPassword(of: old) }
+        return problem
     }
 
     @objc private func deleteConnection() {
         guard let window, let selection else { return }
         let alert = NSAlert()
         alert.messageText = "Delete \(selection.name)?"
-        alert.informativeText = "Its password is removed from the Keychain as well."
+        alert.informativeText = "Its password is removed as well."
         alert.addButton(withTitle: "Delete").hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel")
         alert.beginSheetModal(for: window) { [weak self] response in
-            guard response == .alertFirstButtonReturn, let self else { return }
-            do {
-                try file.update { $0.connections.removeAll { $0.name == selection.name } }
-                forgetPassword(of: selection)
-            } catch {
-                logger.error("deleting a connection failed")
-            }
-            reload()
+            guard response == .alertFirstButtonReturn else { return }
+            Task { await self?.delete(selection) }
         }
+    }
+
+    private func delete(_ connection: Connection) async {
+        let problem = await store.update { $0.removeAll { $0.name == connection.name } }
+        guard let problem else { return forgetPassword(of: connection) }
+        guard let window else { return }
+        let alert = NSAlert()
+        alert.messageText = "\(connection.name) was not deleted."
+        alert.informativeText = problem
+        await alert.beginSheetModal(for: window)
     }
 
     /// Unless another connection goes to the same server.
     private func forgetPassword(of connection: Connection) {
-        guard let saved = try? file.load().connections,
-              !saved.contains(where: { $0.keychainAccount == connection.keychainAccount }) else { return }
+        guard store.problem == nil,
+              !store.configuration.connections.contains(where: { $0.keychainAccount == connection.keychainAccount })
+        else { return }
         PasswordStore.delete(for: connection)
     }
 
