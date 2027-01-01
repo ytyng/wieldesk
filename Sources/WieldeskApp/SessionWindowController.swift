@@ -125,9 +125,14 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
             guard let self else { return }
             switch action {
             case .allow:
-                // macOS adds the app to the list and offers to open it.
+                // Puts the app in the list. macOS shows its own dialog only the
+                // first time, so the settings are opened here as well.
                 let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
                 _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
+                let settings = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+                if let url = URL(string: settings), !NSWorkspace.shared.open(url) {
+                    logger.error("the Accessibility settings did not open")
+                }
             case .tryAgain:
                 conditions.hasTapFailed = false
                 refresh()
