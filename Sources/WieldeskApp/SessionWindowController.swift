@@ -340,7 +340,11 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
         fitWindow(to: framebuffer)
         guard startsInFullScreen else { return }
         startsInFullScreen = false
-        if fullScreen.phase == .window { window?.toggleFullScreen(nil) }
+        // Later, or the window comes back from full screen in its old size.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, conditions.isConnected, fullScreen.phase == .window else { return }
+            window?.toggleFullScreen(nil)
+        }
     }
 
     /// Only for the first screen: after that the size is the user's choice.
