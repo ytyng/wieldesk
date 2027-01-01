@@ -149,7 +149,9 @@ for mode in window full-screen; do
   started+=("$app")
   sleep 3
   open "$PWD/dist/Wieldesk.app"
-  sleep 2
+  sleep 1
+  screencapture -x "$OUT/$mode-start.png"
+  sleep 1
   state=$(capture_state)
   echo "keys in $mode: $state"
   if [ "$state" = captured ]; then
@@ -159,7 +161,9 @@ for mode in window full-screen; do
   fi
   press_release_shortcut
   sleep 1
-  echo "keys after the shortcut: $(capture_state)"
+  after=$(capture_state)
+  echo "keys after the shortcut: $after"
+  [ "$state" != captured ] || [ "$after" = releasedByUser ] || { echo "Error: the keys are not released." >&2; failed=1; }
   expect_dock "$mode-released" "$displays"
   app_log | grep "presentation:" | sed 's/.*presentation/presentation/' | tail -n 8
   kill "$app"
@@ -167,6 +171,8 @@ for mode in window full-screen; do
 done
 kill "$second_display"
 sleep 2
+# Where no window comes up, whose tooltip would be in the pictures.
+"$OUT/pointer" push $((width - 20)) $((height / 2)) 0.1
 
 # Full screen with a remote screen of the size of this one: every pixel must
 # arrive as it is, also with the pointer at the edges where the local menu bar
@@ -227,16 +233,17 @@ echo "keys: $downs down, $ups up"
 [ "$downs" -gt 0 ] && [ "$downs" = "$ups" ] || { echo "Error: a key stayed down, or none came." >&2; failed=1; }
 stop_app
 
-# The menu's shortcut, with the menu bar hidden too. The keys are not captured
-# in this app, which has no permission.
+# With the keys released, the menu's shortcut enters full screen again.
 start_full_screen
 sleep 5
+press_release_shortcut
+sleep 2
 press_full_screen
-sleep 3
-must_have_left menu
-press_full_screen
-sleep 8
-compare menu-again || failed=1
+sleep 7
+compare menu || failed=1
+press_release_shortcut
+sleep 2
+must_have_left menu-and-shortcut
 stop_app
 
 # The shortcut just before full screen and right after it began.
