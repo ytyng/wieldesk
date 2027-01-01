@@ -28,6 +28,7 @@ Every other change to a source file is marked `Wieldesk patch`:
 - `ARDAuthenticationImpl.swift`: capping a long user name or password no longer crashes on multibyte text.
 - `VNCFramebuffer.ColorMap.swift`, `ServerCutText.swift`: two messages of a broken or hostile server no
   longer crash the app.
+- `VNCConnection+Handshake.swift`: UltraVNC's MS-Logon II, with its 31-bit key, is never chosen.
 - `Queue.swift`: a lock. Input is queued on one thread and sent on another.
 - `VNCConnection+API.swift`: a wheel step is pressed and released; `isAppleRemoteDesktop`,
   `hasPendingMessages` and `sendCutText(_:)` are public.

@@ -14,7 +14,7 @@ enum Forms {
         connection: Connection,
         needsUsername: Bool,
         username: String,
-        isSavedAlready: Bool,
+        wantsSaving: Bool,
         message: String?,
         completion: @escaping (CredentialAnswer?) -> Void
     ) {
@@ -28,7 +28,7 @@ enum Forms {
         let name = NSTextField(string: username)
         let password = NSSecureTextField()
         let save = NSButton(checkboxWithTitle: "Remember in the Keychain", target: nil, action: nil)
-        save.state = isSavedAlready ? .on : .off
+        save.state = wantsSaving ? .on : .off
         var rows: [[NSView]] = needsUsername ? [[label("User name:"), name]] : []
         rows += [[label("Password:"), password], [NSGridCell.emptyContentView, save]]
         alert.accessoryView = grid(rows)
@@ -36,7 +36,7 @@ enum Forms {
         alert.beginSheetModal(for: window) { response in
             guard response == .alertFirstButtonReturn else { return completion(nil) }
             completion(CredentialAnswer(
-                credential: RemoteCredential(username: name.stringValue, password: password.stringValue),
+                credential: RemoteCredential(username: needsUsername ? name.stringValue : "", password: password.stringValue),
                 isToBeSaved: save.state == .on
             ))
         }

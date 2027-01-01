@@ -32,7 +32,11 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
     /// What the current attempt signs in with.
     private var credential: RemoteCredential?
     private var isCredentialToBeSaved = false
-    private var isSavedCredentialRefused = false
+    /// What the prompt offers: the user's last choice, or on if there is a
+    /// saved password to replace.
+    private var wantsSaving = false
+    /// False once a password was refused, so that it is not tried forever.
+    private var mayUseKeychain = true
     private var needsUsername = true
     private var pendingReply: ((RemoteCredential?) -> Void)?
     private var isPrompting = false
@@ -192,6 +196,8 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
             refresh()
             self.session = nil
             capture = nil
+            // Too late for the server, but the library waits for an answer.
+            pendingReply?(nil)
             pendingReply = nil
             // The server gave up waiting for the password. The prompt stays, and
             // its answer connects again.
@@ -206,7 +212,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
         show(message: failure.title(host: connection.host), advice: failure.advice)
         if failure.kind == .authentication {
             credential = nil
-            isSavedCredentialRefused = true
+            mayUseKeychain = false
             prompt(message: failure.title(host: connection.host))
         }
     }
@@ -218,12 +224,13 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
     ) {
         guard session === self.session else { return reply(nil) }
         self.needsUsername = needsUsername
-        if credential == nil, !isSavedCredentialRefused {
-            let saved = PasswordStore.credential(for: connection)
-            // A server that suddenly wants only a password is not the one this
-            // account was saved for.
-            credential = saved?.username.isEmpty == needsUsername ? nil : saved
+        if credential == nil, mayUseKeychain {
+            credential = PasswordStore.credential(for: connection)
+            wantsSaving = credential != nil
         }
+        // A server that suddenly wants only a password is not the one this
+        // account was meant for.
+        if credential?.username.isEmpty == needsUsername { credential = nil }
         if let credential {
             show(message: "Signing in to \(connection.name)…", isBusy: true)
             reply(credential)
@@ -241,7 +248,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
             connection: connection,
             needsUsername: needsUsername,
             username: connection.username,
-            isSavedAlready: isSavedCredentialRefused,
+            wantsSaving: wantsSaving,
             message: message
         ) { [weak self] in self?.prompted($0) }
     }
@@ -257,6 +264,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
         }
         credential = answer.credential
         isCredentialToBeSaved = answer.isToBeSaved
+        wantsSaving = answer.isToBeSaved
         if let reply {
             show(message: "Signing in to \(connection.name)…", isBusy: true)
             reply(answer.credential)

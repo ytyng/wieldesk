@@ -30,7 +30,7 @@ enum PasswordStore {
         }
         let username = (item[kSecAttrGeneric] as? Data).map { String(decoding: $0, as: UTF8.self) } ?? ""
         // The connection was given another user since.
-        guard connection.username.isEmpty || connection.username == username else { return nil }
+        guard connection.username.isEmpty || username.isEmpty || connection.username == username else { return nil }
         return RemoteCredential(username: username, password: String(decoding: data, as: UTF8.self))
     }
 

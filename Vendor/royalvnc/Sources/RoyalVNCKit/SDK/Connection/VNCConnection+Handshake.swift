@@ -107,8 +107,8 @@ private extension VNCConnection {
 			chosenSecurityType = .none
 		} else if supportedSecurityTypes.contains(.diffieHellman) {
 			chosenSecurityType = .diffieHellman
-		} else if supportedSecurityTypes.contains(.ultraVNCMSLogonII) {
-			chosenSecurityType = .ultraVNCMSLogonII
+		// Wieldesk patch: UltraVNC's MS-Logon II is not chosen. Its key of at most
+		// 31 bits would give an account's password to anyone listening.
 		} else if supportedSecurityTypes.contains(.vnc) {
 			chosenSecurityType = .vnc
 		} else if supportedSecurityTypes.contains(.tight) {
