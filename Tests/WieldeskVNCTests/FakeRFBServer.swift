@@ -32,27 +32,37 @@ final class FakeRFBServer: @unchecked Sendable {
     private var client: Int32 = -1
     private var hasFinished = false
 
+    /// A port that nothing listens on.
+    static func unusedPort() throws -> Int {
+        let (listener, port) = try listen()
+        close(listener)
+        return port
+    }
+
     init(security: Security) throws {
         self.security = security
-        listener = socket(AF_INET, SOCK_STREAM, 0)
+        (listener, port) = try Self.listen()
+        Thread.detachNewThread { [self] in
+            try? serve()
+            finish()
+        }
+    }
+
+    private static func listen() throws -> (listener: Int32, port: Int) {
+        let listener = socket(AF_INET, SOCK_STREAM, 0)
         var address = sockaddr_in()
         address.sin_family = sa_family_t(AF_INET)
         address.sin_addr.s_addr = inet_addr("127.0.0.1")
         var length = socklen_t(MemoryLayout<sockaddr_in>.size)
-        let listener = listener
         let isListening = withUnsafeMutablePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                bind(listener, $0, length) == 0 && listen(listener, 1) == 0 && getsockname(listener, $0, &length) == 0
+                bind(listener, $0, length) == 0 && Darwin.listen(listener, 1) == 0 && getsockname(listener, $0, &length) == 0
             }
         }
         guard isListening else {
             throw Failure(reason: "cannot listen: \(String(cString: strerror(errno)))")
         }
-        port = Int(UInt16(bigEndian: address.sin_port))
-        Thread.detachNewThread { [self] in
-            try? serve()
-            finish()
-        }
+        return (listener, Int(UInt16(bigEndian: address.sin_port)))
     }
 
     deinit {

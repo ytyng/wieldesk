@@ -35,7 +35,10 @@ extension VNCProtocol.ServerCutText {
 						 text: text,
 						 extended: nil)
 		} else { // Extended Message
-			let extendedLength = Int32(abs(length))
+			// Wieldesk patch: Int32.min has no positive counterpart.
+			guard let extendedLength = Int32(exactly: abs(length)) else {
+				throw VNCError.protocol(.invalidData)
+			}
 
 			let extended = try await ExtendedServerCutText.receive(connection: connection,
 																   logger: logger,

@@ -4,8 +4,8 @@ import FoundationEssentials
 import Foundation
 #endif
 
-//@_implementationOnly import libtomcrypt
-@_implementationOnly import CryptoSwift
+//import libtomcrypt
+import CryptoSwift
 
 extension Data {
 	mutating func append(_ uint32: UInt32,

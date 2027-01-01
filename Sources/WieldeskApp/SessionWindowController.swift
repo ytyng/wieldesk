@@ -23,6 +23,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
     private let clipboard = Clipboard()
     private var conditions = CaptureConditions()
     private var captureState = CaptureState.inactive
+    private var activeUntil = Date.distantPast
     private var timer: Timer?
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private var hasShownScreen = false
@@ -165,7 +166,9 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
     func end() -> Bool {
         guard let session else { return false }
         remoteView.releaseButtons()
-        capture?.stop()
+        // Before the session says so: nothing may be pressed after the key-ups.
+        conditions.isConnected = false
+        refresh()
         session.disconnect()
         return true
     }
@@ -216,7 +219,10 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
         guard session === self.session else { return reply(nil) }
         self.needsUsername = needsUsername
         if credential == nil, !isSavedCredentialRefused {
-            credential = PasswordStore.credential(for: connection)
+            let saved = PasswordStore.credential(for: connection)
+            // A server that suddenly wants only a password is not the one this
+            // account was saved for.
+            credential = saved?.username.isEmpty == needsUsername ? nil : saved
         }
         if let credential {
             show(message: "Signing in to \(connection.name)…", isBusy: true)
@@ -299,6 +305,9 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
 
     func session(_ session: RemoteSession, didReceiveClipboard text: String) {
         guard session === self.session else { return }
+        // A text copied just before leaving the window still counts. After that
+        // the clipboard is the local user's again.
+        guard captureState.sendsKeys || activeUntil.timeIntervalSinceNow > -2 else { return }
         clipboard.receive(text)
     }
 
@@ -330,7 +339,10 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
         if state.sendsKeys, !captureState.sendsKeys, let session, !clipboard.send(to: session) {
             show(note: "The clipboard was not sent: it has characters this protocol cannot carry.")
         }
-        if !state.sendsKeys, captureState.sendsKeys { remoteView.releaseButtons() }
+        if !state.sendsKeys, captureState.sendsKeys {
+            activeUntil = Date()
+            remoteView.releaseButtons()
+        }
         captureState = state
         if noteEnd < Date() {
             statusBar.show(state, name: connection.name, shortcut: releaseShortcut)

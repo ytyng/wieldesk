@@ -12,8 +12,12 @@ extension VNCFramebuffer {
 		init(entries: VNCProtocol.SetColourMapEntries) {
 			var colors = [LocalPixel]()
             
-			for idx in Int(entries.firstColour)..<entries.colors.count {
-				let entry = entries.colors[idx]
+			// Wieldesk patch: the entries start at firstColour. Upstream crashes
+			// when that is more than their number.
+			let blank = LocalPixel(red: 0, green: 0, blue: 0)
+			colors += Array(repeating: blank, count: Int(entries.firstColour))
+
+			for entry in entries.colors {
 				let localPixel = LocalPixel(red: entry.redUInt8,
 											green: entry.greenUInt8,
 											blue: entry.blueUInt8)

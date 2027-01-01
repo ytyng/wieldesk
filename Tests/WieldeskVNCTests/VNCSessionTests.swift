@@ -160,8 +160,8 @@ final class VNCSessionTests: XCTestCase {
     }
 
     func testARefusedConnectionIsReported() async throws {
-        // Arrange: a port that was free a moment ago.
-        let port = try { try FakeRFBServer(security: .none).port }()
+        // Arrange
+        let port = try FakeRFBServer.unusedPort()
         let recorder = Recorder(session: VNCSession(host: "127.0.0.1", port: port), credential: nil)
 
         // Act

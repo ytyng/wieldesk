@@ -38,6 +38,20 @@ final class PatchTests: XCTestCase {
         XCTAssertEqual(authentication?.cipherText.count, 128)
     }
 
+    func testAColourMapMayStartAnywhere() {
+        // Arrange
+        let red = VNCProtocol.SetColourMapEntries.Colour(red: 0xFFFF, green: 0, blue: 0)
+        let entries = VNCProtocol.SetColourMapEntries(messageType: 1, firstColour: 200, colors: [red])
+
+        // Act
+        let map = VNCFramebuffer.ColorMap(entries: entries)
+
+        // Assert
+        XCTAssertEqual(map.colorAt(200)?.red, 255)
+        XCTAssertEqual(map.colorAt(199)?.red, 0)
+        XCTAssertNil(map.colorAt(201))
+    }
+
     func testTheInputQueueSurvivesTwoThreads() {
         // Arrange
         let queue = Queue<Int>()

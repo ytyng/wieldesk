@@ -30,6 +30,12 @@ extension VNCProtocol {
 				return nil
 			}
 
+			// Wieldesk patch: less than 1024 bits protects nothing, and with a
+			// modulus of 1 the search for a private key never ends.
+			guard prime.drop(while: { $0 == 0 }).count >= 128 else {
+				return nil
+			}
+
 			self.prime = prime
 			self.peerKey = peerKey
 		}

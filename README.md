@@ -90,8 +90,8 @@ the app writes the file again, which drops its comments. Passwords never belong 
 - macOS handles a few things itself, such as the power button and Touch ID.
 - **Clipboard**: text only, and VNC carries only Western European characters. Wieldesk says so when it
   could not send a text. Files and images are not shared.
-- VNC encrypts at most the password, not the screen or the keys. Across networks you do not trust, use
-  a VPN or an SSH tunnel.
+- VNC encrypts at most the password, not the screen or the keys, and does not prove which computer
+  answers. Across networks you do not trust, use a VPN or an SSH tunnel.
 - No sound, no choice of display, no file transfer.
 
 ## Development
