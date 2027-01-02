@@ -41,7 +41,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        script: [smoke-test, focus-test]
+        script: [smoke-test, focus-test, command-test]
     runs-on: macos-latest
     timeout-minutes: 30
     steps:

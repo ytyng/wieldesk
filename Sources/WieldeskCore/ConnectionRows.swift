@@ -46,6 +46,18 @@ public struct ConnectionRow: Equatable, Sendable {
         return saved.indices.map { ConnectionRow(connection: saved[$0], isSaved: true, session: owners[$0]) } + unsaved
     }
 
+    /// The open session a connection would be opened a second time for.
+    public static func session(
+        for connection: Connection, saved: [Connection], sessions: [(id: SessionID, connection: Connection)]
+    ) -> SessionID? {
+        if saved.contains(connection) {
+            return make(saved: saved, sessions: sessions).first { $0.isSaved && $0.connection.name == connection.name }?.session
+        }
+        return sessions.first {
+            $0.connection.keychainAccount == connection.keychainAccount && $0.connection.username == connection.username
+        }?.id
+    }
+
     /// Where the selection goes when the rows change.
     /// - Parameter name: the new name of the selected connection, if it got one.
     public static func index(of selected: ConnectionRow?, renamedTo name: String? = nil, in rows: [ConnectionRow]) -> Int? {

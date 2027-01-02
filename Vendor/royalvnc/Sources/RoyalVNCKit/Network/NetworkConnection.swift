@@ -35,6 +35,9 @@ struct NetworkConnectionSettings {
 
     let host: String
     let port: UInt16
+
+    /// Wieldesk patch: see `VNCConnection.fileDescriptor`.
+    var fileDescriptor: Int32?
 }
 
 protocol NetworkConnection: NetworkConnectionReading, NetworkConnectionWriting {

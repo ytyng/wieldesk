@@ -13,11 +13,14 @@ public final class VNCSession: RemoteSession {
     private let connection: VNCConnection
     private let events = Events()
     private let pasteboard: ApplePasteboard
+    private let tunnel: RemoteTunnel?
     @MainActor private var sentTexts = SentTexts()
     @MainActor private var hasEnded = false
     @MainActor private var isDisconnecting = false
 
-    public init(host: String, port: Int) {
+    /// - Parameter tunnel: the way to the host, or nil for a direct connection.
+    public init(host: String, port: Int, tunnel: RemoteTunnel? = nil) {
+        self.tunnel = tunnel
         let connection = VNCConnection(
             settings: VNCConnection.Settings(
                 isDebugLoggingEnabled: false,
@@ -55,6 +58,16 @@ public final class VNCSession: RemoteSession {
     }
 
     @MainActor public func connect() {
+        if let tunnel {
+            do {
+                connection.fileDescriptor = try tunnel.open()
+            } catch {
+                hasEnded = true
+                let failure = RemoteSessionFailure(kind: .tunnel, detail: error.localizedDescription)
+                events.onMain { $0.delegate?.session($0, didChange: .disconnected(failure)) }
+                return
+            }
+        }
         connection.connect()
     }
 
@@ -150,7 +163,18 @@ public final class VNCSession: RemoteSession {
         case .disconnected:
             hasEnded = true
             let failure = isDisconnecting ? nil : state.error.flatMap(Self.failure)
-            delegate?.session(self, didChange: .disconnected(failure))
+            guard let tunnel else {
+                delegate?.session(self, didChange: .disconnected(failure))
+                return
+            }
+            // Seen from here a tunnel that broke is only a stream that ended.
+            let mayBeTunnel = failure?.kind == .closed
+            tunnel.end(hasFailed: mayBeTunnel) { [events] complaint in
+                guard mayBeTunnel else { return }
+                let reason = complaint.map { RemoteSessionFailure(kind: .tunnel, detail: $0) } ?? failure
+                events.onMain { $0.delegate?.session($0, didChange: .disconnected(reason)) }
+            }
+            if !mayBeTunnel { delegate?.session(self, didChange: .disconnected(failure)) }
         }
     }
 
@@ -175,6 +199,8 @@ public final class VNCSession: RemoteSession {
             return failure(underlying)
         case NWError.posix(let code):
             return RemoteSessionFailure(kind: RemoteSessionFailure.kind(posixCode: code.rawValue), detail: detail)
+        case let error as POSIXError:
+            return RemoteSessionFailure(kind: RemoteSessionFailure.kind(posixCode: error.code.rawValue), detail: detail)
         case NWError.dns(let code):
             return RemoteSessionFailure(kind: RemoteSessionFailure.kind(dnsCode: code), detail: detail)
         default:

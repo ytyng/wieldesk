@@ -39,6 +39,8 @@ Every other change to a source file is marked `Wieldesk patch`:
 - `VNCConnection+ForeignMessages.swift` (a new file), `VNCConnection.swift`, `VNCConnection+Receive.swift`:
   `foreignMessageHandler` reads server messages the library does not know, and `sendForeignMessage(_:)`
   sends some. What Apple's messages mean is in `Sources/WieldeskVNC`, not here.
+- `FileDescriptorConnection.swift` (a new file), `NetworkConnection.swift`, `VNCConnection.swift`:
+  `fileDescriptor` takes a connection that exists already, which an SSH tunnel has made.
 
 ## Updating
 

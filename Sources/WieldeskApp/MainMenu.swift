@@ -32,6 +32,7 @@ enum MainMenu {
             own("Third-Party Licenses", #selector(AppDelegate.showLicenses)),
             .separator(),
             own("Show Configuration File", #selector(AppDelegate.showConfigurationFile)),
+            own("Install Command Line Tool…", #selector(AppDelegate.installCommand)),
             .separator(),
             standard("Hide Wieldesk", #selector(NSApplication.hide), "h"),
             standard("Hide Others", #selector(NSApplication.hideOtherApplications), "h", [.command, .option]),

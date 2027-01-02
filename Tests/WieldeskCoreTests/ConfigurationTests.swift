@@ -155,23 +155,21 @@ final class ConfigurationTests: XCTestCase {
         XCTAssertEqual(Connection(name: "a", host: "::1", port: 1).address, "[::1]:1")
     }
 
-    func testTheConnectArgument() {
+    func testAnSSHServerIsSavedWithTheConnection() throws {
         // Arrange
-        let saved = [Connection(name: "casper", host: "casper.local", username: "me"), Connection(name: "b", host: "x", port: 1)]
-        func connection(_ target: String) -> Connection? { LaunchArguments.connection(for: target, in: saved) }
+        let direct = Connection(name: "a", host: "localhost"), tunnelled = Connection(name: "b", host: "localhost", ssh: SSHServer("me@gate:2222"))
+
+        // Act
+        try file.update { $0.connections = [direct, tunnelled] }
 
         // Assert
-        XCTAssertEqual(LaunchArguments.connectTarget(["wieldesk", "--connect", "a"]), "a")
-        XCTAssertNil(LaunchArguments.connectTarget(["wieldesk", "--connect"]))
-        XCTAssertNil(LaunchArguments.connectTarget(["wieldesk"]))
-        XCTAssertEqual(connection("casper"), saved[0])
-        XCTAssertEqual(connection("casper.local"), saved[0])
-        XCTAssertEqual(connection("x:1"), saved[1])
-        XCTAssertEqual(connection("new.local:5901"), Connection(name: "new.local:5901", host: "new.local", port: 5901))
-        XCTAssertEqual(connection("::1")?.host, "::1")
-        XCTAssertEqual(connection("[::1]:5901")?.port, 5901)
-        XCTAssertNil(connection("host:port"))
-        XCTAssertNil(connection(""))
+        XCTAssertEqual(try file.load().connections, [direct, tunnelled])
+        XCTAssertTrue(try String(contentsOf: file.url, encoding: .utf8).contains("ssh: me@gate:2222"))
+        XCTAssertNotEqual(direct.keychainAccount, tunnelled.keychainAccount)
+        XCTAssertEqual(direct.keychainAccount, "vnc://localhost:5900", "passwords that are saved already are found")
+        let reason = try reasonForRefusing("connections:\n  - name: a\n    host: b\n    ssh: -oProxyCommand=x\n")
+        XCTAssertTrue(reason.contains("SSH server"), reason)
+        XCTAssertNotNil(Connection(name: "a", host: "ho$t", ssh: SSHServer("gate")).problem)
     }
 
     func testNetworkErrorsAreSorted() {

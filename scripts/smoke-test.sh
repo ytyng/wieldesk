@@ -12,9 +12,7 @@ source scripts/smoke-test/helpers.sh
 
 run() { # picture arguments...
   local picture=$1; shift
-  dist/Wieldesk.app/Contents/MacOS/wieldesk "$@" 2> "$OUT/$picture.log" &
-  local app=$!
-  started+=("$app")
+  start_app "$OUT/$picture.log" "$@"
   sleep 8
   screencapture -x "$OUT/$picture.png"
   kill -0 "$app" || { echo "Error: Wieldesk is not running any more." >&2; cat "$OUT/$picture.log" >&2; exit 1; }
@@ -23,7 +21,7 @@ run() { # picture arguments...
 }
 
 run list
-run session --connect "fake server"
+run session "fake server"
 
 cat "$OUT/server.log"
 grep -q "screen sent" "$OUT/server.log" || { echo "Error: the app never asked for the screen." >&2; exit 1; }
@@ -73,15 +71,10 @@ expect_dock() { # name displays
 expect_dock without-a-session "$displays"
 [ "$failed" = 0 ] || { echo "Error: the Dock does not come out at all, so this proves nothing." >&2; exit 1; }
 
-# Started from here and not through open, the app may use this shell's
-# permission to control the Mac, if it has one. A click on the remote screen
-# makes it active; open would bring up the connection list.
 for mode in window full-screen; do
-  arguments=(--connect "fake server")
+  arguments=("fake server")
   [ "$mode" = window ] || arguments+=(--full-screen)
-  dist/Wieldesk.app/Contents/MacOS/wieldesk "${arguments[@]}" 2> "$OUT/dock-$mode.log" &
-  app=$!
-  started+=("$app")
+  start_app "$OUT/dock-$mode.log" "${arguments[@]}"
   sleep 3
   click_remote_screen
   sleep 1
@@ -123,9 +116,7 @@ click_button() { # title
 list_shots() { screencapture -x "$OUT/manage-$1-0.png" "$OUT/manage-$1-1.png"; }
 count() { grep -c "$1" "$OUT/server.log" || true; }
 
-dist/Wieldesk.app/Contents/MacOS/wieldesk --connect localhost:5999 --full-screen 2> "$OUT/manage.log" &
-app=$!
-started+=("$app")
+start_app "$OUT/manage.log" localhost:5999 --full-screen
 sleep 4
 click_remote_screen
 sleep 1
@@ -165,9 +156,7 @@ fi
 kill "$app"
 wait "$app" 2>/dev/null || true
 
-dist/Wieldesk.app/Contents/MacOS/wieldesk --connect localhost:5999 --full-screen 2> "$OUT/manage-end.log" &
-app=$!
-started+=("$app")
+start_app "$OUT/manage-end.log" localhost:5999 --full-screen
 sleep 4
 click_remote_screen
 sleep 1
@@ -201,9 +190,9 @@ server=$!
 started+=("$server")
 sleep 1
 
-# Through open, so that the app becomes the active one.
+# The command starts the app through Launch Services.
 start_full_screen() {
-  open -n "$PWD/dist/Wieldesk.app" --stderr "$PWD/$OUT/full-screen.log" --args --connect 127.0.0.1:5998 --full-screen
+  "$COMMAND" 127.0.0.1:5998 --full-screen
   for _ in $(seq 40); do
     app=$(pgrep -f "$PWD/dist/Wieldesk.app/Contents/MacOS/wieldesk" || true)
     [ -z "$app" ] || break

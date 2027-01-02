@@ -39,7 +39,7 @@ enum PasswordStore {
         let values: [CFString: Any] = [
             kSecAttrGeneric: Data(credential.username.utf8),
             kSecValueData: Data(credential.password.utf8),
-            kSecAttrLabel: "Wieldesk: \(connection.address)"
+            kSecAttrLabel: "Wieldesk: \(connection.place)"
         ]
         var status = SecItemUpdate(query(connection) as CFDictionary, values as CFDictionary)
         if status == errSecItemNotFound {

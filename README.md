@@ -20,14 +20,6 @@ scripts/make-app.sh
 open dist/Wieldesk.app
 ```
 
-To connect right away, give the name of a saved connection or an address:
-
-```sh
-open dist/Wieldesk.app --args --connect computer.local
-```
-
-Add `--full-screen` to start in full screen.
-
 `scripts/local-deploy.sh` signs the app with Developer ID, notarizes it and installs it in
 `/Applications`. It needs the signing certificate and a notarization profile in the Keychain.
 
@@ -67,10 +59,65 @@ screen.
 The list shows the state of each connection. For the selected one, the buttons and the context menu show its
 window, enter or leave full screen, and disconnect. A session that ended keeps its window until you close it,
 and can be connected again. Return and the double click bring an open session to the front; there is only one
-session for each connection. A session started with `--connect` that is not saved is in the list while
-its window is open.
+session for each connection. A session from the command line or a link that is not saved is in the list
+while its window is open.
 
 Click the Dock icon, or press Command-0, to bring up the list.
+
+### Command line
+
+*Wieldesk > Install Command Line Tool…* makes the command `wieldesk`, a link at `/usr/local/bin/wieldesk` to the
+app. It stays right when the app is updated in its place. macOS may ask for an administrator's password.
+
+```sh
+wieldesk casper --full-screen                        # a saved connection
+wieldesk vnc://user@192.168.1.10:5900 --maximized    # a computer that is not saved
+wieldesk localhost:5900 --ssh user@bastion           # through an SSH server
+wieldesk                                             # the connection list
+```
+
+| Option | Meaning |
+|---|---|
+| `--ssh [USER@]SERVER[:PORT]` | Connect through an SSH server. The host is then as seen from that server. |
+| `--full-screen` | Show the remote screen on the whole display. |
+| `--maximized` | Make the normal window as large as the menu bar and the Dock leave room for. |
+| `--help`, `--version` | |
+
+The command starts Wieldesk, or hands the request to the running app, and returns without waiting for the
+connection. What is wrong with the command is on standard error, with an exit status other than 0; a
+connection that fails later says so in its window. A connection that is open already comes to the front, and
+gets the window you asked for. A name wins over an address. A connection named `open` or `connection`
+needs the word `open` before it: `wieldesk open connection`.
+
+Passwords are refused on the command line, where other programs could read them. Wieldesk asks for them.
+
+### Links
+
+```sh
+open 'wieldesk://connect/casper'
+open 'wieldesk://connect/My%20Mac?window=full-screen'
+open 'wieldesk://connect?host=localhost&port=5900&user=me&ssh=user@bastion&window=maximized'
+```
+
+The first form opens a saved connection, by its percent-encoded name. The second takes `host`, and optionally
+`port`, `user`, `ssh`, `protocol` (`vnc`) and `window` (`full-screen` or `maximized`).
+
+Any web page can open such a link. So Wieldesk asks before it connects to a computer that you did not save in
+exactly this way, and names the computer and the SSH server. A link with a password is refused, and so is one
+that names a saved connection together with another host or SSH server.
+
+### SSH tunnels
+
+With an SSH server, in the connection's form or with `--ssh`, Wieldesk runs `/usr/bin/ssh` and talks to the remote
+computer through it. Your `~/.ssh/config`, known hosts and keys apply, so a `Host` name from there works too. No
+port is opened on your Mac, and ssh ends with the session.
+
+- ssh cannot ask anything. A key with a passphrase has to be in an agent, and the server's host key has to be known:
+  connect once with `ssh user@bastion` in Terminal first. If ssh fails, the window shows its message.
+- The agent of macOS works. An agent that only your shell's profile sets in `SSH_AUTH_SOCK` is not seen by apps; name
+  it with `IdentityAgent` in `~/.ssh/config`.
+- Forwardings in `~/.ssh/config` are not opened, and a shared connection (`ControlMaster`) is not used.
+- A password is stored for the computer together with its SSH server. Another way to the same address asks again.
 
 ### Full screen
 
@@ -123,7 +170,13 @@ connections:
     host: studio.local
     port: 5900
     username: me
+  - name: Office
+    protocol: vnc
+    host: localhost
+    ssh: me@bastion.example.com:22
 ```
+
+`port`, `username` and `ssh` are optional. `ssh` is the server to [connect through](#ssh-tunnels).
 
 `release_shortcut` is one key with at least one of `control`, `option` and `command`, and optionally
 `shift`. The keys are the letters and digits (as positions on a US keyboard), `f1` to `f12`, `escape`,
@@ -193,7 +246,8 @@ refused if it has one.
   two seconds to arrive, because the Mac looks at its clipboard only every 1.5 seconds. Other VNC servers
   take only Western European characters. Wieldesk says so when it could not send a text.
 - VNC encrypts at most the password, not the screen, the keys or the clipboard, and does not prove which
-  computer answers. Across networks you do not trust, use a VPN or an SSH tunnel.
+  computer answers. Across networks you do not trust, use an [SSH tunnel](#ssh-tunnels) or a VPN. A tunnel
+  protects the way to the SSH server, not the one from there to the remote computer.
 - UltraVNC's MS-Logon is not supported, because its encryption is too weak for an account's password.
 - VNC servers that only speak version 3.3 of the protocol are not supported.
 - No sound, no choice of display, no file transfer.

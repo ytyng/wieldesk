@@ -23,6 +23,8 @@ public struct Connection: Equatable, Sendable {
     public var host: String
     public var port: Int
     public var username: String
+    /// What the connection goes through. The host is then as seen from there.
+    public var ssh: SSHServer?
     /// Only for a connection from `config_override_command`, and never written
     /// to the configuration file.
     public var password: String?
@@ -33,6 +35,7 @@ public struct Connection: Equatable, Sendable {
         host: String,
         port: Int? = nil,
         username: String = "",
+        ssh: SSHServer? = nil,
         password: String? = nil
     ) {
         self.name = name
@@ -40,6 +43,7 @@ public struct Connection: Equatable, Sendable {
         self.host = host
         self.port = port ?? `protocol`.defaultPort
         self.username = username
+        self.ssh = ssh
         self.password = password
     }
 
@@ -49,10 +53,16 @@ public struct Connection: Equatable, Sendable {
         return host.contains(":") ? "[\(host)]:\(port)" : "\(host):\(port)"
     }
 
+    /// The address, and the way there.
+    public var place: String {
+        ssh.map { "\(address) via \($0.text)" } ?? address
+    }
+
     /// What the Keychain files the password under: the server, so that renaming
-    /// the connection keeps it.
+    /// the connection keeps it. The same address is another computer behind
+    /// another SSH server.
     public var keychainAccount: String {
-        "\(self.protocol.rawValue)://\(host):\(port)"
+        "\(self.protocol.rawValue)://\(host):\(port)" + (ssh.map { " via ssh://\($0.text)" } ?? "")
     }
 
     /// - Returns: what is wrong, or nil.
@@ -60,6 +70,9 @@ public struct Connection: Equatable, Sendable {
         if name.trimmingCharacters(in: .whitespaces).isEmpty { return "The name is empty." }
         if host.isEmpty || host.contains(where: \.isWhitespace) { return "The host is empty or has a space in it." }
         if !(1...65535).contains(port) { return "The port has to be a number from 1 to 65535." }
+        if ssh != nil, !ComputerAddress.isPlain(host: host) {
+            return "Through an SSH server, the host may only have letters, digits, dots, dashes and underscores."
+        }
         return nil
     }
 }
@@ -70,7 +83,7 @@ extension CodingUserInfoKey {
 
 extension Connection: Codable {
     private enum CodingKeys: String, CodingKey {
-        case name, `protocol`, host, port, username, password
+        case name, `protocol`, host, port, username, ssh, password
     }
 
     public init(from decoder: Decoder) throws {
@@ -95,6 +108,7 @@ extension Connection: Codable {
             host: try values.decode(String.self, forKey: .host),
             port: try values.decodeIfPresent(Int.self, forKey: .port),
             username: try values.decodeIfPresent(String.self, forKey: .username) ?? "",
+            ssh: try values.decodeIfPresent(SSHServer.self, forKey: .ssh),
             password: try values.decodeIfPresent(String.self, forKey: .password)
         )
         if let problem { throw refuse(problem) }
@@ -107,6 +121,7 @@ extension Connection: Codable {
         try values.encode(host, forKey: .host)
         try values.encode(port, forKey: .port)
         if !username.isEmpty { try values.encode(username, forKey: .username) }
+        try values.encodeIfPresent(ssh, forKey: .ssh)
         if encoder.userInfo[.allowsPasswords] != nil { try values.encodeIfPresent(password, forKey: .password) }
     }
 }

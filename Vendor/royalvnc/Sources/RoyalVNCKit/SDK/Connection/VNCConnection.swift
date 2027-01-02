@@ -35,6 +35,10 @@ public final class VNCConnection: NSObjectOrAnyObject {
 	/// does not know. Set it before connecting.
 	public var foreignMessageHandler: VNCForeignMessageHandler?
 
+	/// Wieldesk patch: a connected stream socket to use instead of connecting
+	/// to the host. Set it before connecting; the connection closes it.
+	public var fileDescriptor: Int32?
+
 #if canImport(ObjectiveC)
 	@objc
 #endif
@@ -78,10 +82,20 @@ public final class VNCConnection: NSObjectOrAnyObject {
 
     var mouseButtonState: VNCProtocol.MousePointerButton = [ ]
 
-    lazy var connection: some NetworkConnection = {
+    // Wieldesk patch: `any` instead of `some`, for the second kind.
+    lazy var connection: any NetworkConnection = {
         let connectionSettings = NetworkConnectionSettings(connectionTimeout: 15,
                                                            host: settings.hostname,
-                                                           port: settings.port)
+                                                           port: settings.port,
+                                                           fileDescriptor: fileDescriptor)
+
+        // Wieldesk patch
+        if fileDescriptor != nil {
+            let connection = FileDescriptorConnection(settings: connectionSettings)
+            connection.setStatusUpdateHandler(connectionStatusDidChange)
+
+            return connection
+        }
 
         // NOTE: To test SocketNetworkConnection on Darwin (macOS, iOS, etc.), comment out the the #if
 #if canImport(Network)

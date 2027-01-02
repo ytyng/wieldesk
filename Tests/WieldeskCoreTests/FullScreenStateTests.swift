@@ -94,4 +94,19 @@ final class FullScreenStateTests: XCTestCase {
 
         XCTAssertTrue(state.startsNow(hasScreen: true, hasSheet: false))
     }
+
+    func testFullScreenThatIsAskedForLaterStartsWithTheScreen() {
+        // Arrange
+        var waiting = FullScreenState(), covering = covering()
+
+        // Act
+        waiting.startLater()
+        covering.startLater()
+        _ = covering.leave(hasSheet: false)
+
+        // Assert
+        XCTAssertFalse(waiting.startsNow(hasScreen: false, hasSheet: false))
+        XCTAssertTrue(waiting.startsNow(hasScreen: true, hasSheet: false))
+        XCTAssertFalse(covering.startsNow(hasScreen: true, hasSheet: false), "it was there already")
+    }
 }

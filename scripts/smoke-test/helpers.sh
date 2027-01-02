@@ -25,6 +25,32 @@ YAML
 python3 scripts/fake-server.py 5999 > "$OUT/server.log" &
 started+=($!)
 
+APP="$PWD/dist/Wieldesk.app/Contents/MacOS/wieldesk"
+# What the menu installs in /usr/local/bin.
+COMMAND="$PWD/$OUT/wieldesk"
+ln -sf "$APP" "$COMMAND"
+
+# Started from here and not through Launch Services, the app may use this
+# shell's permission to control the Mac, if it has one. Then it is asked for a
+# session like any other running app.
+start_app() { # log target and options...
+  local log=$1; shift
+  "$APP" 2>> "$log" &
+  app=$!
+  started+=("$app")
+  python3 - "$HOME/Library/Application Support/com.ytyng.wieldesk/command.sock" <<'PY'
+import socket, sys, time
+for _ in range(100):
+    try:
+        socket.socket(socket.AF_UNIX).connect(sys.argv[1])
+        sys.exit()
+    except OSError:
+        time.sleep(0.1)
+sys.exit("Error: Wieldesk does not listen for commands.")
+PY
+  [ $# = 0 ] || "$COMMAND" "$@"
+}
+
 press() { # key codes of modifiers, then of a key
   osascript -l JavaScript - "$@" <<'JS'
 ObjC.import('CoreGraphics')

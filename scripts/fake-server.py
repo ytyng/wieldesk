@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A VNC server with a test picture and no password, to try Wieldesk without a second computer.
 
-    scripts/fake-server.py [PORT [WIDTHxHEIGHT]]     then: wieldesk --connect 127.0.0.1:PORT
+    scripts/fake-server.py [PORT [WIDTHxHEIGHT]]     then: wieldesk 127.0.0.1:PORT
 
 With a size, the picture is a checkerboard of single pixels: any scaling turns it grey.
 
