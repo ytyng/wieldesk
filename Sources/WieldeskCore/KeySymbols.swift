@@ -35,6 +35,12 @@ public enum KeySymbols {
         // JIS: 英数 and かな. Apple's server takes Romaji and Hiragana for them.
         102: 0xFF24, 104: 0xFF25,
         // Apple's own symbols for the Launchpad and Mission Control keys.
-        131: 0x1008_FD00, 160: 0x1008_FD02
+        131: 0x1008_FD00, 160: 0x1008_FD02,
+        KeyNames.Remote.muhenkan: 0xFF22, KeyNames.Remote.henkan: 0xFF23,
+        // UltraVNC presses 変換 for Mae_Koho, and ignores Henkan.
+        KeyNames.Remote.henkanUltraVNC: 0xFF3E,
+        KeyNames.Remote.kanji: 0xFF21, KeyNames.Remote.zenkakuHankaku: 0xFF2A,
+        KeyNames.Remote.printScreen: 0xFF61, KeyNames.Remote.pause: 0xFF13,
+        KeyNames.Remote.scrollLock: 0xFF14, KeyNames.Remote.numLock: 0xFF7F
     ]
 }

@@ -7,20 +7,21 @@ public enum CommandLineArguments: Equatable, Sendable {
     /// Without arguments: bring the app to the front.
     case show
     case open(OpenRequest)
+    case keyMap(KeyMapRequest)
+    case keyNames
 
     public struct Problem: Error, Equatable {
         public let reason: String
     }
 
-    /// Words that are commands and not connections. Only `open` does something
-    /// yet; the other is kept free, so that no connection of that name opens
-    /// today and is changed tomorrow.
+    /// Words that are commands and not connections.
     private static let openWord = "open"
-    private static let reservedWord = "connection"
+    private static let connectionWord = "connection"
 
     public static let usage = """
         Usage: wieldesk [open] TARGET [options]
                wieldesk
+               wieldesk connection keys ACTION NAME [...]
 
         TARGET is the name of a saved connection, or an address:
           NAME                          wieldesk casper
@@ -35,6 +36,15 @@ public enum CommandLineArguments: Equatable, Sendable {
           --maximized                   make the window as large as possible
           -h, --help                    show this help
           --version                     show the version
+
+        Keys of this Mac that are others on the remote computer, for the saved
+        connection NAME:
+          wieldesk connection keys show NAME
+          wieldesk connection keys set NAME FROM=TO...     left_command=left_control
+          wieldesk connection keys remove NAME FROM...     left_command
+          wieldesk connection keys preset NAME windows     replaces all entries
+          wieldesk connection keys clear NAME
+          wieldesk connection keys names                   lists the names of keys
 
         A connection named "open" or "connection" needs the word open before it:
           wieldesk open connection
@@ -73,11 +83,12 @@ public enum CommandLineArguments: Equatable, Sendable {
                         hasOpen = true
                         continue
                     }
-                    if argument == Self.reservedWord {
-                        throw Problem(
-                            reason: "\"connection\" is kept for a command of a later version. "
-                                + "To open a connection with this name: wieldesk open connection"
-                        )
+                    if argument == Self.connectionWord {
+                        guard ssh == nil, window == nil else {
+                            throw Problem(reason: "--ssh, --full-screen and --maximized are only for opening a connection.")
+                        }
+                        self = try Self.connection(Array(rest))
+                        return
                     }
                 }
                 targets.append(argument)
@@ -112,6 +123,46 @@ public enum CommandLineArguments: Equatable, Sendable {
             return
         }
         self = .open(OpenRequest(target: try Self.target(target), ssh: ssh, window: window))
+    }
+
+    private static func connection(_ words: [String]) throws -> CommandLineArguments {
+        if words.prefix(while: { $0 != "--" }).contains(where: { ["-h", "--help"].contains($0) }) { return .help }
+        guard words.first == "keys", words.count > 1 else {
+            throw Problem(reason: "After \"connection\" comes \"keys\" and what to do with them. "
+                + "To open a connection with this name: wieldesk open connection")
+        }
+        let action = words[1]
+        var rest = Array(words.dropFirst(2))
+        if action == "names", rest.isEmpty { return .keyNames }
+        if rest.first == "--" {
+            rest.removeFirst()
+        } else if let option = rest.first(where: { $0.hasPrefix("-") }) {
+            throw Problem(reason: "There is no option \(option.prefix { $0 != "=" }) here.")
+        }
+        guard let name = rest.first, !name.isEmpty else { throw Problem(reason: "The name of the connection is missing.") }
+        let values = Array(rest.dropFirst())
+        let request: KeyMapRequest
+        switch (action, values.count) {
+        case ("show", 0): request = KeyMapRequest(connection: name, action: .show)
+        case ("clear", 0): request = KeyMapRequest(connection: name, action: .clear)
+        case ("preset", 1): request = KeyMapRequest(connection: name, action: .preset(values[0]))
+        case ("set", 1...): request = KeyMapRequest(connection: name, action: .set(values))
+        case ("remove", 1...): request = KeyMapRequest(connection: name, action: .remove(values))
+        case ("show", _), ("clear", _), ("preset", _), ("set", _), ("remove", _):
+            throw Problem(reason: "\"\(action)\" got too few or too many words. A name with spaces needs quotes.")
+        default: throw Problem(reason: "There is no action \"\(action)\" for keys.")
+        }
+        // Mistakes that do not depend on the connection are found without the app.
+        do {
+            if case .remove = request.action {
+                try values.forEach { _ = try KeyMap.Chord($0, isRemote: false) }
+            } else {
+                _ = try request.applied(to: KeyMap())
+            }
+        } catch let problem as KeyMap.Problem {
+            throw Problem(reason: problem.reason)
+        }
+        return .keyMap(request)
     }
 
     private static func target(_ text: String) throws -> OpenRequest.Target {

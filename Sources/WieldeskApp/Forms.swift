@@ -98,7 +98,8 @@ enum Forms {
                 port: trimmed(port).isEmpty ? nil : Int(trimmed(port)) ?? 0,
                 username: trimmed(username),
                 ssh: SSHServer(sshText),
-                password: password.stringValue.isEmpty ? nil : password.stringValue
+                password: password.stringValue.isEmpty ? nil : password.stringValue,
+                keyMap: connection?.keyMap ?? KeyMap()
             )
             // By the time the task runs the alert has closed itself; the next one
             // has the same content.

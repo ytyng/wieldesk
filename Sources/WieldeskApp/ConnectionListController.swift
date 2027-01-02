@@ -20,6 +20,7 @@ final class ConnectionListController: NSWindowController, NSWindowDelegate, NSTa
     private lazy var endButton = actionButton([.disconnect, .closeWindow])
     private lazy var addButton = NSButton(title: "Add…", target: self, action: #selector(add))
     private lazy var editButton = NSButton(title: "Edit…", target: self, action: #selector(editSelection))
+    private lazy var keysButton = NSButton(title: "Keys…", target: self, action: #selector(editKeys))
     private lazy var deleteButton = NSButton(title: "Delete…", target: self, action: #selector(deleteConnection))
     private lazy var reloadButton = NSButton(title: "Reload", target: self, action: #selector(reload))
 
@@ -81,7 +82,7 @@ final class ConnectionListController: NSWindowController, NSWindowDelegate, NSTa
         empty.textColor = .secondaryLabelColor
         mainButton.keyEquivalent = "\r"
         let sessionButtons = NSStackView(views: [NSView(), endButton, changeButton, mainButton])
-        let buttons = NSStackView(views: [addButton, editButton, deleteButton, NSView(), reloadButton])
+        let buttons = NSStackView(views: [addButton, editButton, keysButton, deleteButton, NSView(), reloadButton])
         let stack = NSStackView(views: [problem, scroll, sessionButtons, buttons])
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -215,6 +216,7 @@ final class ConnectionListController: NSWindowController, NSWindowDelegate, NSTa
         guard store.canEdit, selection?.isSaved == true else { return }
         menu.addItem(.separator())
         menu.addItem(withTitle: "Edit…", action: #selector(editSelection), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Keys…", action: #selector(editKeys), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Delete…", action: #selector(deleteConnection), keyEquivalent: "").target = self
     }
 
@@ -224,7 +226,7 @@ final class ConnectionListController: NSWindowController, NSWindowDelegate, NSTa
 
     private func updateButtons() {
         addButton.isEnabled = store.canEdit
-        [editButton, deleteButton].forEach { $0.isEnabled = store.canEdit && selection?.isSaved == true }
+        [editButton, keysButton, deleteButton].forEach { $0.isEnabled = store.canEdit && selection?.isSaved == true }
         choices = SessionChoices(session(of: selection)?.status)
         for (button, choice) in [(mainButton, choices.main), (changeButton, choices.change), (endButton, choices.end)] {
             button.title = choice.action.title
@@ -234,7 +236,7 @@ final class ConnectionListController: NSWindowController, NSWindowDelegate, NSTa
         reloadButton.isEnabled = !store.isFetching && !store.isSaving
         let reason = store.isExternal && store.configuration.overrideWriteCommand == nil
             ? "Set config_override_write_command to change the connections here." : nil
-        [addButton, editButton, deleteButton].forEach { $0.toolTip = reason }
+        [addButton, editButton, keysButton, deleteButton].forEach { $0.toolTip = reason }
     }
 
     /// The file may have been edited by hand meanwhile.
@@ -250,6 +252,19 @@ final class ConnectionListController: NSWindowController, NSWindowDelegate, NSTa
 
     @objc private func editSelection() {
         if let selection, selection.isSaved { openForm(for: selection.connection) }
+    }
+
+    @objc private func editKeys() {
+        guard let window, window.attachedSheet == nil, store.canEdit, let connection = selection?.connection,
+              selection?.isSaved == true else { return }
+        KeyMapController.edit(connection.keyMap, of: connection.name, on: window) { [weak self] map in
+            await self?.store.updateKeyMap(of: connection.name) { stored in
+                guard stored == connection.keyMap else {
+                    throw KeyMap.Problem(reason: "The keys were changed somewhere else meanwhile. Cancel, and open them again.")
+                }
+                return map
+            }
+        }
     }
 
     private func openForm(for old: Connection?) {
@@ -268,6 +283,9 @@ final class ConnectionListController: NSWindowController, NSWindowDelegate, NSTa
         let session = session(of: rows.first { $0.isSaved && $0.connection.name == old?.name })
         let problem = await store.update { connections in
             if let index = connections.firstIndex(where: { $0.name == old?.name }) {
+                var connection = connection
+                // The form does not show it, and it may have been changed since.
+                connection.keyMap = connections[index].keyMap
                 connections[index] = connection
             } else {
                 connections.append(connection)
@@ -277,7 +295,8 @@ final class ConnectionListController: NSWindowController, NSWindowDelegate, NSTa
         if let old { forgetPassword(of: old) }
         // With another address the connection is another computer, and the session
         // gets a row of its own.
-        if let session, session.connection.keychainAccount == connection.keychainAccount { session.adopt(connection) }
+        if let session, session.connection.keychainAccount == connection.keychainAccount,
+           let saved = store.configuration.connections.first(where: { $0.name == connection.name }) { session.adopt(saved) }
         show(renamedTo: connection.name)
         return nil
     }

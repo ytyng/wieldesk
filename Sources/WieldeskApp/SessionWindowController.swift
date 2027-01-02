@@ -211,7 +211,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
     private func connectViews() {
         remoteView.onPointer = { [weak self] event in
             guard let self, conditions.isConnected else { return }
-            session?.send(event)
+            capture?.send(event)
         }
         remoteView.onKey = { [weak self] event in
             self?.capture?.handleWindowEvent(event) ?? false
@@ -246,7 +246,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
         let session = Sessions.make(for: connection)
         session.delegate = self
         self.session = session
-        capture = KeyCapture(session: session, releaseShortcut: releaseShortcut) { [weak self] in
+        capture = KeyCapture(session: session, releaseShortcut: releaseShortcut, map: connection.keyMap) { [weak self] in
             self?.releaseKeys()
         }
         clipboard.forget()
@@ -756,9 +756,12 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
     }
 
     /// The saved connection this session belongs to has changed, but not its
-    /// server. What it signs in with counts from the next attempt on.
+    /// server. What it signs in with counts from the next attempt on, and its
+    /// key map at once.
     func adopt(_ saved: Connection) {
         savedConnection = saved
+        connection.keyMap = saved.keyMap
+        capture?.change(to: saved.keyMap)
         guard connection.name != saved.name else { return }
         connection.name = saved.name
         showTitle()

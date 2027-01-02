@@ -28,6 +28,7 @@ public struct Connection: Equatable, Sendable {
     /// Only for a connection from `config_override_command`, and never written
     /// to the configuration file.
     public var password: String?
+    public var keyMap: KeyMap
 
     public init(
         name: String,
@@ -36,7 +37,8 @@ public struct Connection: Equatable, Sendable {
         port: Int? = nil,
         username: String = "",
         ssh: SSHServer? = nil,
-        password: String? = nil
+        password: String? = nil,
+        keyMap: KeyMap = KeyMap()
     ) {
         self.name = name
         self.protocol = `protocol`
@@ -45,6 +47,7 @@ public struct Connection: Equatable, Sendable {
         self.username = username
         self.ssh = ssh
         self.password = password
+        self.keyMap = keyMap
     }
 
     /// The host, with the port if it is not the usual one.
@@ -84,6 +87,7 @@ extension CodingUserInfoKey {
 extension Connection: Codable {
     private enum CodingKeys: String, CodingKey {
         case name, `protocol`, host, port, username, ssh, password
+        case keyMap = "keys"
     }
 
     public init(from decoder: Decoder) throws {
@@ -109,7 +113,8 @@ extension Connection: Codable {
             port: try values.decodeIfPresent(Int.self, forKey: .port),
             username: try values.decodeIfPresent(String.self, forKey: .username) ?? "",
             ssh: try values.decodeIfPresent(SSHServer.self, forKey: .ssh),
-            password: try values.decodeIfPresent(String.self, forKey: .password)
+            password: try values.decodeIfPresent(String.self, forKey: .password),
+            keyMap: try values.decodeIfPresent(KeyMap.self, forKey: .keyMap) ?? KeyMap()
         )
         if let problem { throw refuse(problem) }
     }
@@ -123,6 +128,7 @@ extension Connection: Codable {
         if !username.isEmpty { try values.encode(username, forKey: .username) }
         try values.encodeIfPresent(ssh, forKey: .ssh)
         if encoder.userInfo[.allowsPasswords] != nil { try values.encodeIfPresent(password, forKey: .password) }
+        if !keyMap.isEmpty { try values.encode(keyMap, forKey: .keyMap) }
     }
 }
 

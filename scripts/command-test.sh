@@ -165,6 +165,89 @@ expect "a file made by a link" "$([ -e "$SSH/mark" ] && echo yes || echo no)" no
 expect "the password in the log" "$(app_log | grep -c hunter2 || true)" 0
 expect "running" "$(running)" 1
 
+# --- Key maps, with the keys of this shell's permission
+stop_app
+echo "config_override_write_command: tee \"$PWD/$OUT/connections.yaml\"" >> "$CONFIG"
+keys() { status connection keys "$@"; }
+# The keys the server got since the last call.
+seen=0
+sent_keys() {
+  sleep 0.5
+  grep "^key" "$OUT/server.log" > "$OUT/keys.txt" || true
+  tail -n +$((seen + 1)) "$OUT/keys.txt" | sed 's/key //; s/ down/+/; s/ up/-/' | tr '\n' ' ' | sed 's/ $//'
+  seen=$(wc -l < "$OUT/keys.txt" | tr -d ' ')
+}
+expect_keys() { # what wanted
+  sent_keys > "$OUT/sent.txt"
+  expect "$1" "$(cat "$OUT/sent.txt")" "$2"
+}
+expect "a preset, not running" "$(keys preset "fake server" windows)" 0
+expect "running for it" "$(running)" 1
+expect "the stored map" "$(grep -c "command+tab: alt+tab" "$OUT/connections.yaml")" 1
+stop_app
+start_app "$OUT/keys.log" "fake server"
+"$OUT/pointer" displays > "$OUT/displays.txt"
+read -r main_x main_y main_width main_height < "$OUT/displays.txt"
+sleep 2
+click_remote_screen
+eventually "keys" captured capture_state
+sent_keys > /dev/null
+press 102
+press 104
+expect_keys "英数 and かな" "0xff22+ 0xff22- 0xff3e+ 0xff3e-"
+press 55 8
+expect_keys "Command-C" "0xffe3+ 0x0063+ 0x0063- 0xffe3-"
+press 55 48
+expect_keys "Command-Tab" "0xffe9+ 0xff09+ 0xff09- 0xffe9-"
+key 55 down
+expect_keys "Command alone, down" ""
+click_remote_screen
+key 55 up
+expect_keys "Command-click" "0xffe3+ 0xffe3-"
+expect "a change while it is open" "$(keys set "fake server" control+a=home eisu=left_alt)" 0
+press 59 0
+press 102
+expect_keys "Control-A and 英数 after the change" "0xff50+ 0xff50- 0xffe9+ 0xffe9-"
+expect "show" "$(keys show "fake server")" 0
+expect "what it shows" "$(tail -n 1 "$OUT/command.txt")" "control+a=home"
+expect "a wrong key" "$(keys set "fake server" nokey=home)" 2
+expect "no such connection" "$(keys clear "another")" 1
+press_release_shortcut
+expect_keys "the release shortcut" ""
+eventually "keys after the release shortcut" released capture_state
+"$OUT/pointer" menu "$app" "Connections"
+press_button "Keys…"
+screencapture -x "$OUT/keys-sheet.png"
+press_button "Add…"
+# Control-E by pressing it, "end" by typing it
+press_button "Press Key"
+press 59 14
+press 48
+press 14
+press 45
+press 2
+sleep 1
+screencapture -x "$OUT/keys-entry.png"
+press_button OK
+press_button Save
+sleep 1
+expect "show after the sheet" "$(keys show "fake server")" 0
+expect "the entry of the sheet" "$(tail -n 1 "$OUT/command.txt")" "control+e=end"
+expect "remove" "$(keys remove "fake server" control+a)" 0
+expect "clear" "$(keys clear "fake server")" 0
+expect "the stored map after that" "$(grep -c "keys" "$OUT/connections.yaml" || true)" 0
+# The list is in front of the session now.
+"$COMMAND" "fake server"
+sleep 1
+click_remote_screen
+eventually "keys" captured capture_state
+press 55 8
+expect_keys "Command-C without a map" "0xffeb+ 0x0063+ 0x0063- 0xffeb-"
+sed -i '' 's/^config_override_write_command:.*/config_override_write_command: \/usr\/bin\/false/' "$CONFIG"
+expect "a write that fails" "$(keys preset "fake server" windows)" 1
+cat "$OUT/command.txt"
+expect "the map after it" "$(keys show "fake server"; cat "$OUT/command.txt")" 0
+
 # --- Installing
 # A question for the administrator's password could not be answered here.
 [ -w /usr/local/bin ] || sudo chown "$USER" /usr/local/bin

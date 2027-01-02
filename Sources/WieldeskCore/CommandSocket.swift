@@ -8,10 +8,6 @@ public enum CommandSocket {
         public let reason: String
     }
 
-    private struct Answer: Codable {
-        var problem: String?
-    }
-
     public static let standardFolder = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/com.ytyng.wieldesk")
 
@@ -20,10 +16,9 @@ public enum CommandSocket {
     // MARK: In the app
 
     /// Listens until the process ends.
-    /// - Parameter handler: called on a thread of its own, one request at a
-    ///   time. Returns what is wrong, or nil.
+    /// - Parameter handler: called on a thread of its own for each request.
     /// - Returns: false if another running copy of the app listens already.
-    public static func listen(in folder: URL = standardFolder, handler: @escaping @Sendable (OpenRequest) -> String?) throws -> Bool {
+    public static func listen(in folder: URL = standardFolder, handler: @escaping @Sendable (AppCommand) -> AppAnswer) throws -> Bool {
         try makePrivate(folder)
         // Never closed: it is free again when the process ends, however it does, and a socket
         // file that was left behind may then be replaced.
@@ -50,24 +45,23 @@ public enum CommandSocket {
                     if errno == EINTR || errno == ECONNABORTED { continue }
                     break
                 }
-                serve(client, handler)
-                close(client)
+                // A change that waits for 1Password must not hold up the others.
+                Thread.detachNewThread {
+                    serve(client, handler)
+                    close(client)
+                }
             }
             close(listener)
         }
         return true
     }
 
-    private static func serve(_ client: Int32, _ handler: (OpenRequest) -> String?) {
+    private static func serve(_ client: Int32, _ handler: (AppCommand) -> AppAnswer) {
         prepare(client, timeout: 2)
         guard isSameUser(client), let data = receive(client) else { return }
-        let problem: String?
-        if let request = try? JSONDecoder().decode(OpenRequest.self, from: data) {
-            problem = handler(request)
-        } else {
-            problem = "The running Wieldesk is another version. Quit it and try again."
-        }
-        if let answer = try? JSONEncoder().encode(Answer(problem: problem)) { _ = send(client, answer) }
+        let answer = (try? JSONDecoder().decode(AppCommand.self, from: data)).map(handler)
+            ?? AppAnswer(problem: "The running Wieldesk is another version. Quit it and try again.")
+        if let data = try? JSONEncoder().encode(answer) { _ = send(client, data) }
     }
 
     private static func makePrivate(_ folder: URL) throws {
@@ -82,25 +76,26 @@ public enum CommandSocket {
 
     // MARK: In the command
 
-    /// - Returns: false if no app listens.
+    /// - Returns: nil if no app listens.
     /// - Throws: a `Refusal` with the app's reason.
-    public static func send(_ request: OpenRequest, in folder: URL = standardFolder) throws -> Bool {
+    public static func send(_ command: AppCommand, in folder: URL = standardFolder) throws -> AppAnswer? {
         let server = socket(AF_UNIX, SOCK_STREAM, 0)
         defer { close(server) }
-        // Longer than the app takes to give up waiting for itself.
-        prepare(server, timeout: 10)
+        // Longer than the app takes to give up waiting for itself. A change of a
+        // connection runs up to four commands, each for a minute at most.
+        prepare(server, timeout: command.isSlow ? 300 : 10)
         guard try withAddress(path(in: folder), { connect(server, $0, $1) }) == 0 else {
             guard [ENOENT, ECONNREFUSED].contains(errno) else { throw error() }
-            return false
+            return nil
         }
         guard isSameUser(server) else { throw POSIXError(.EPERM) }
-        guard send(server, try JSONEncoder().encode(request)) else { throw error() }
+        guard send(server, try JSONEncoder().encode(command)) else { throw error() }
         shutdown(server, SHUT_WR)
-        guard let data = receive(server), let answer = try? JSONDecoder().decode(Answer.self, from: data) else {
+        guard let data = receive(server), let answer = try? JSONDecoder().decode(AppAnswer.self, from: data) else {
             throw Refusal(reason: "Wieldesk did not answer.")
         }
         if let problem = answer.problem { throw Refusal(reason: problem) }
-        return true
+        return answer
     }
 
     // MARK: Both

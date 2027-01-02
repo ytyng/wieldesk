@@ -31,7 +31,18 @@ struct CommandLineTool {
             case .version:
                 print("Wieldesk \(Bundle(url: bundle)?.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?")")
             case .show: return start(bundle)
-            case .open(let request): return try pass(request, to: bundle)
+            case .open(let request):
+                // The app is asked first: what opening it means depends on it.
+                if try CommandSocket.send(.open(request)) != nil { return start(bundle) }
+                return try startAndSend(.open(request), to: bundle)
+            case .keyMap(let request):
+                let command = AppCommand.keyMap(request)
+                guard let answer = try CommandSocket.send(command) else {
+                    return try startAndSend(command, to: bundle, options: ["-g"])
+                }
+                show(answer)
+            case .keyNames:
+                print("On this Mac:\n\(Self.columns(KeyMap.sourceNames))\n\nOn the remote computer:\n\(Self.columns(KeyMap.targetNames))")
             }
             return 0
         } catch let problem as CommandLineArguments.Problem {
@@ -43,23 +54,36 @@ struct CommandLineTool {
         }
     }
 
-    private func pass(_ request: OpenRequest, to bundle: URL) throws -> Int32 {
-        // The app is asked first: what opening it means depends on it.
-        if try CommandSocket.send(request) { return start(bundle) }
-        let status = start(bundle)
+    private func startAndSend(_ command: AppCommand, to bundle: URL, options: [String] = []) throws -> Int32 {
+        let status = start(bundle, options: options)
         guard status == 0 else { return status }
         for _ in 0..<200 {
             usleep(100_000)
-            if try CommandSocket.send(request) { return 0 }
+            guard let answer = try CommandSocket.send(command) else { continue }
+            show(answer)
+            return 0
         }
         return fail("Wieldesk did not start.")
     }
 
+    private func show(_ answer: AppAnswer) {
+        if let output = answer.output, !output.isEmpty { print(output) }
+    }
+
+    private static func columns(_ names: [String]) -> String {
+        let width = (names.map(\.count).max() ?? 0) + 2
+        return stride(from: 0, to: names.count, by: 4).map { start in
+            "  " + names[start..<min(start + 4, names.count)]
+                .map { $0.padding(toLength: width, withPad: " ", startingAt: 0) }.joined()
+                .trimmingCharacters(in: .whitespaces)
+        }.joined(separator: "\n")
+    }
+
     /// Through Launch Services, which starts the app, or brings it to the front.
-    private func start(_ bundle: URL) -> Int32 {
+    private func start(_ bundle: URL, options: [String] = []) -> Int32 {
         let open = Process()
         open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        open.arguments = [bundle.path]
+        open.arguments = options + [bundle.path]
         do {
             try open.run()
         } catch {
