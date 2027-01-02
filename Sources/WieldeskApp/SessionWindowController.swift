@@ -5,7 +5,7 @@ import WieldeskCore
 private final class SessionWindow: NSWindow {
     enum Place {
         case titleBar
-        case content(NSView?)
+        case content(NSView?, bringsForward: Bool)
     }
 
     var onMouseDown: ((Place) -> Void)?
@@ -27,7 +27,9 @@ private final class SessionWindow: NSWindow {
             if isAtEdge { return nil }
             if point.y >= contentView.frame.maxY { return .titleBar }
         }
-        return .content(contentView.superview.flatMap { contentView.hitTest($0.convert(point, from: nil)) })
+        let view = contentView.superview.flatMap { contentView.hitTest($0.convert(point, from: nil)) }
+        let isPlain = event.type == .leftMouseDown && event.modifierFlags.isDisjoint(with: [.command, .control])
+        return .content(view, bringsForward: isPlain)
     }
 
     // Without a title bar a window gets no keyboard unless it says so.
@@ -469,7 +471,8 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
     private func pressed(_ place: SessionWindow.Place) {
         switch place {
         case .titleBar: conditions.takeKeysBack()
-        case .content(let view) where view === remoteView: conditions.giveKeys()
+        case .content(let view, let bringsForward) where view === remoteView:
+            conditions.clickedPicture(bringsForward: bringsForward)
         case .content: return
         }
         refresh()

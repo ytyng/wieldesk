@@ -31,10 +31,19 @@ public struct CaptureConditions: Equatable, Sendable {
         hasTapFailed = false
     }
 
+    /// `bringsForward`: whether macOS activates a window for such a click. The
+    /// other ones reach a window that stays behind, and must not count when the
+    /// user comes back to it later.
+    public mutating func clickedPicture(bringsForward: Bool) {
+        guard bringsForward || (isWindowKey && isAppActive) else { return }
+        giveKeys()
+    }
+
     /// The release shortcut, a click on the title bar, or leaving full screen.
     public mutating func takeKeysBack() {
         wantsKeys = false
         resumesAfterLock = false
+        lostAt = .distantPast
     }
 
     /// The window got the keyboard. In a normal window this may be a click on
@@ -44,14 +53,15 @@ public struct CaptureConditions: Equatable, Sendable {
         let isUnlocking = !isUserSessionActive || date.timeIntervalSince(unlockedAt) < Self.lockDelay
         if inFullScreen || (resumesAfterLock && isUnlocking) { giveKeys() }
         resumesAfterLock = false
+        lostAt = .distantPast
     }
 
     /// Another window or app got the keyboard. A sheet and the lock screen give
     /// it back.
     public mutating func lostKeyboard(at date: Date = Date()) {
-        guard !hasSheet || !isAppActive, isUserSessionActive, wantsKeys else { return }
+        guard !hasSheet || !isAppActive, wantsKeys else { return }
         wantsKeys = false
-        lostAt = date
+        if isUserSessionActive { lostAt = date } else { resumesAfterLock = true }
     }
 
     /// The screen was locked, or another user is at it.
@@ -59,6 +69,8 @@ public struct CaptureConditions: Equatable, Sendable {
         guard isUserSessionActive else { return }
         // The lock screen may take the keyboard before it is announced.
         resumesAfterLock = wantsKeys || date.timeIntervalSince(lostAt) < Self.lockDelay
+        // Only the return right after unlocking gives the keys again.
+        wantsKeys = false
         isUserSessionActive = false
     }
 

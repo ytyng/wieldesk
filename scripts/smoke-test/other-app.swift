@@ -1,5 +1,5 @@
 // A window of another app at the lower left of a display. Prints when the app
-// gets and loses the focus, and the keys it gets.
+// gets and loses the focus, and for each key a line that does not say which.
 //
 //   other-app DISPLAY
 import AppKit
@@ -11,7 +11,7 @@ func say(_ text: String) {
 
 final class KeyView: NSView {
     override var acceptsFirstResponder: Bool { true }
-    override func keyDown(with event: NSEvent) { say("key \(event.characters ?? "")") }
+    override func keyDown(with event: NSEvent) { say("key") }
 }
 
 final class Delegate: NSObject, NSApplicationDelegate {

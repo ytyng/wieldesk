@@ -42,7 +42,7 @@ click_title() { # window title
 }
 
 click_screen() { click_remote_screen; sleep 1; }
-other_keys() { grep -c "^key a" "$OUT/other.log" || true; }
+other_keys() { grep -c "^key$" "$OUT/other.log" || true; }
 remote_keys() { grep -c "^key 0x0061 down" "$OUT/server.log" || true; }
 other_state() { grep -E "^(in)?active" "$OUT/other.log" | tail -n 1; }
 # What the app asked macOS for, which must not change behind another app.
@@ -92,6 +92,13 @@ click_other_app
 click_title "fake server"
 expect "window, back by the title bar" "$(capture_state)" released
 expect "window, options after that" "$(options)" 0
+click_other_app
+"$OUT/pointer" right-click $((main_x + main_width / 2)) $((main_y + main_height / 2))
+sleep 1
+expect "window, a right click from another app" "$(other_state)" active
+"$OUT/pointer" front "$app" || { echo "Error: the app did not come to the front." >&2; failed=1; }
+sleep 1
+expect "window, back without a click after that" "$(capture_state)" released
 click_screen
 press_release_shortcut
 sleep 1

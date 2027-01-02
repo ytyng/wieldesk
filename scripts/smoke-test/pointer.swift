@@ -4,6 +4,8 @@
 //   pointer push X Y SECONDS     arrives at a point, and goes on pushing there
 //                                towards the nearer of the top and the bottom
 //   pointer click X Y
+//   pointer right-click X Y
+//   pointer front PID            switches to an app, as Cmd+Tab does
 //   pointer find PID TITLE       prints the display, x and y of a button or a
 //                                Dock icon that can be pressed
 //   pointer title PID TITLE      the same of a window's title bar
@@ -22,10 +24,10 @@ func move(to point: CGPoint, by distance: Int64) {
     usleep(16000)
 }
 
-func click(_ point: CGPoint) {
+func click(_ point: CGPoint, _ types: [CGEventType], _ button: CGMouseButton) {
     move(to: point, by: 0)
-    for type in [CGEventType.leftMouseDown, .leftMouseUp] {
-        CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)!
+    for type in types {
+        CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: button)!
             .post(tap: .cghidEventTap)
         usleep(60000)
     }
@@ -64,9 +66,17 @@ if arguments.first == "displays" {
         exit(1)
     }
     print(displays.firstIndex { $0.contains(point) } ?? -1, Int(point.x), Int(point.y))
-} else if arguments.first == "click" {
+} else if arguments.first == "front" {
+    let app = AXUIElementCreateApplication(pid_t(Array(arguments)[1])!)
+    exit(AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue) == .success ? 0 : 1)
+} else if let command = arguments.first, ["click", "right-click"].contains(command) {
     let numbers = arguments.dropFirst().compactMap(Double.init)
-    click(CGPoint(x: numbers[0], y: numbers[1]))
+    let point = CGPoint(x: numbers[0], y: numbers[1])
+    if command == "click" {
+        click(point, [.leftMouseDown, .leftMouseUp], .left)
+    } else {
+        click(point, [.rightMouseDown, .rightMouseUp], .right)
+    }
 } else {
     let numbers = arguments.dropFirst().compactMap(Double.init)
     let target = CGPoint(x: numbers[0], y: numbers[1])
