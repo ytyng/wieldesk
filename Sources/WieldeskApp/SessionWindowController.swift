@@ -3,6 +3,35 @@ import Carbon
 import WieldeskCore
 
 private final class SessionWindow: NSWindow {
+    enum Place {
+        case titleBar
+        case content(NSView?, bringsForward: Bool)
+    }
+
+    var onMouseDown: ((Place) -> Void)?
+
+    /// Views do not see the click that makes their window the active one.
+    override func sendEvent(_ event: NSEvent) {
+        if [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type), let place = place(of: event) {
+            onMouseDown?(place)
+        }
+        super.sendEvent(event)
+    }
+
+    private func place(of event: NSEvent) -> Place? {
+        guard let contentView, attachedSheet == nil else { return nil }
+        let point = event.locationInWindow
+        if styleMask.contains(.titled) {
+            // There the mouse changes the size of the window.
+            let isAtEdge = !NSRect(origin: .zero, size: frame.size).insetBy(dx: 4, dy: 4).contains(point)
+            if isAtEdge { return nil }
+            if point.y >= contentView.frame.maxY { return .titleBar }
+        }
+        let view = contentView.superview.flatMap { contentView.hitTest($0.convert(point, from: nil)) }
+        let isPlain = event.type == .leftMouseDown && event.modifierFlags.isDisjoint(with: [.command, .control])
+        return .content(view, bringsForward: isPlain)
+    }
+
     // Without a title bar a window gets no keyboard unless it says so.
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
@@ -115,6 +144,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
         window.center()
         window.makeFirstResponder(remoteView)
         connectViews()
+        window.onMouseDown = { [weak self] in self?.pressed($0) }
         showTitle()
         connectGreenButton()
         observe()
@@ -184,9 +214,6 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
         remoteView.onKey = { [weak self] event in
             self?.capture?.handleWindowEvent(event) ?? false
         }
-        remoteView.onClick = { [weak self] in
-            self?.captureKeys()
-        }
         statusBar.onAction = { [weak self] action in
             guard let self else { return }
             switch action {
@@ -220,7 +247,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
             self?.releaseKeys()
         }
         clipboard.forget()
-        conditions.isReleasedByUser = false
+        if !fullScreen.isOn { conditions.takeKeysBack() }
         screenSize = nil
         show(message: "Connecting to \(connection.name)…", isBusy: true)
         phase = .connecting
@@ -441,9 +468,13 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
 
     // MARK: Keyboard
 
-    private func captureKeys() {
-        guard conditions.isReleasedByUser else { return }
-        conditions.isReleasedByUser = false
+    private func pressed(_ place: SessionWindow.Place) {
+        switch place {
+        case .titleBar: conditions.takeKeysBack()
+        case .content(let view, let bringsForward) where view === remoteView:
+            conditions.clickedPicture(bringsForward: bringsForward)
+        case .content: return
+        }
         refresh()
     }
 
@@ -451,7 +482,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
     /// back the normal window too.
     private func releaseKeys() {
         fullScreen.cancelStart()
-        conditions.isReleasedByUser = true
+        conditions.takeKeysBack()
         refresh()
         leaveFullScreen()
     }
@@ -477,7 +508,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
     }
 
     @objc func toggleCapture(_ sender: Any?) {
-        conditions.isReleasedByUser.toggle()
+        if conditions.wantsKeys { conditions.takeKeysBack() } else { conditions.giveKeys() }
         refresh()
     }
 
@@ -553,8 +584,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
         guard let window, !window.isMiniaturized, window.screen != nil,
               fullScreen.enter(hasSheet: hasSheet) else { return }
         normalWindow = (window.frame, window.styleMask)
-        conditions.isReleasedByUser = false
-        conditions.hasTapFailed = false
+        conditions.giveKeys()
         changeStyle(to: .borderless)
         window.isMovable = false
         window.hasShadow = false
@@ -578,6 +608,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
         case .now: break
         }
         self.normalWindow = nil
+        conditions.takeKeysBack()
         changeStyle(to: normalWindow.style)
         window.isMovable = true
         window.hasShadow = true
@@ -686,22 +717,23 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
         on(.default, NSApplication.didBecomeActiveNotification) {
             $0.returned()
         }
-        on(.default, NSApplication.didResignActiveNotification) { _ in }
+        on(.default, NSApplication.didResignActiveNotification) {
+            $0.conditions.isAppActive = false
+            $0.conditions.lostKeyboard()
+        }
         on(.default, NSMenu.didBeginTrackingNotification) { $0.conditions.isMenuOpen = true }
         on(.default, NSMenu.didEndTrackingNotification) { $0.conditions.isMenuOpen = false }
         on(.default, NSApplication.didChangeScreenParametersNotification) { $0.coverDisplaySoon() }
-        on(workspace, NSWorkspace.sessionDidResignActiveNotification) { $0.conditions.isUserSessionActive = false }
-        on(workspace, NSWorkspace.sessionDidBecomeActiveNotification) { $0.conditions.isUserSessionActive = true }
-        on(distributed, Notification.Name("com.apple.screenIsLocked")) { $0.conditions.isUserSessionActive = false }
-        on(distributed, Notification.Name("com.apple.screenIsUnlocked")) { $0.conditions.isUserSessionActive = true }
+        on(workspace, NSWorkspace.sessionDidResignActiveNotification) { $0.conditions.lockedScreen() }
+        on(workspace, NSWorkspace.sessionDidBecomeActiveNotification) { $0.conditions.unlockedScreen() }
+        on(distributed, Notification.Name("com.apple.screenIsLocked")) { $0.conditions.lockedScreen() }
+        on(distributed, Notification.Name("com.apple.screenIsUnlocked")) { $0.conditions.unlockedScreen() }
     }
 
-    /// Coming back to the window takes the keyboard again.
     private func returned() {
         // The shortcut was pressed over a sheet, which now gives the keyboard back.
-        guard fullScreen.takesKeysAgain else { return }
-        conditions.isReleasedByUser = false
-        conditions.hasTapFailed = false
+        guard fullScreen.takesKeysAgain, window?.isKeyWindow == true, NSApp.isActive else { return }
+        conditions.gotKeyboard(inFullScreen: fullScreen.isOn)
     }
 
     // MARK: For the connection list
@@ -747,7 +779,6 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
             bringToFront()
             if !entersWhenRestored { enterFullScreen() }
         case .leaveFullScreen:
-            conditions.isReleasedByUser = true
             leaveFullScreen()
         case .disconnect:
             disconnect(nil)
@@ -783,6 +814,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
     }
 
     func windowDidResignKey(_ notification: Notification) {
+        if !isChangingStyle { conditions.lostKeyboard() }
         refresh()
     }
 
@@ -829,7 +861,7 @@ extension SessionWindowController: NSMenuItemValidation {
             menuItem.title = fullScreen.isOn ? "Leave Full Screen" : "Enter Full Screen"
             return !hasSheet
         case #selector(toggleCapture):
-            menuItem.title = conditions.isReleasedByUser ? "Send Keys to Remote" : "Release Keys"
+            menuItem.title = conditions.wantsKeys ? "Release Keys" : "Send Keys to Remote"
             return conditions.isConnected
         default: return true
         }

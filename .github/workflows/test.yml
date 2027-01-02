@@ -38,6 +38,10 @@ jobs:
         run: git diff --exit-code Package.resolved
 
   app:
+    strategy:
+      fail-fast: false
+      matrix:
+        script: [smoke-test, focus-test]
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -50,11 +54,11 @@ jobs:
         run: scripts/make-app.sh
 
       - name: Start the app
-        run: scripts/smoke-test.sh smoke
+        run: scripts/${{ matrix.script }}.sh output
 
       - name: Keep the pictures
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: smoke
-          path: smoke
+          name: ${{ matrix.script }}
+          path: output

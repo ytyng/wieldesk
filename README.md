@@ -41,14 +41,19 @@ The line above the remote screen always says where your keys go:
 | State | Meaning |
 |---|---|
 | All keys go to … | The local Mac gets no keys at all, not even Command-Q. |
-| Keys stay on this Mac | You released them, or the window is not active. |
+| Click the remote screen … | Keys stay on this Mac until you click the remote screen. |
+| Keys stay on this Mac … | The window is not active. |
 | Keys are not captured | A permission is missing, or another app uses secure input. Normal typing still reaches the remote computer, but the local Mac reacts to its shortcuts too. |
 
-**Control-Option-Command-Escape releases the keys**, and leaves full screen. Click the remote screen to
-send them again.
+**In a normal window, a click on the remote screen sends the keys**, and nothing else does: you can move
+the window or come back to it and still use the shortcuts of your Mac. A click on the title bar, on another
+window or on another app gives the keys back to your Mac. If that click also made the window active, the
+remote computer gets only the next one.
+
+**Control-Option-Command-Escape releases the keys** too, and leaves full screen.
 Held keys are let go on the remote computer when you release them or leave the window.
 
-Text on the clipboard is shared in both directions while the session window is active, in any language
+Text on the clipboard is shared in both directions while your keys go to the remote computer, in any language
 if the remote computer is a Mac. Text that a password manager marks as concealed is not sent, and not
 taken from a Mac either.
 
@@ -70,8 +75,9 @@ Click the Dock icon, or press Command-0, to bring up the list.
 ### Full screen
 
 Control-Command-F, or the green button, shows the remote screen on the whole display, without the
-local menu bar and Dock, even with the pointer at the edge. Other displays stay usable: a click there
-leaves the session, and brings the menu bar and the Dock back on all displays until you return.
+local menu bar and Dock, even with the pointer at the edge. Your keys go there as long as it is the active
+window. Other displays stay usable: a click there leaves the session, and brings the menu bar and the Dock
+back until you return. On macOS 27 the display of the session keeps its menu bar hidden.
 
 This is a window over the whole display, not a Space of its own as in other apps: in macOS's own full
 screen an app cannot keep the Dock away. So Mission Control shows it among the other windows.

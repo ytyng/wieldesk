@@ -11,8 +11,6 @@ final class RemoteView: NSView {
     var onPointer: ((RemotePointerEvent) -> Void)?
     /// Returns false if the event is not for the session.
     var onKey: ((NSEvent) -> Bool)?
-    /// The user clicked the remote screen.
-    var onClick: (() -> Void)?
 
     private let device = MTLCreateSystemDefaultDevice()
     private lazy var commandQueue = device?.makeCommandQueue()
@@ -217,7 +215,6 @@ final class RemoteView: NSView {
 
     private func press(_ button: RemoteMouseButton, _ event: NSEvent) {
         window?.makeFirstResponder(self)
-        onClick?()
         guard geometry.contentRect.contains(convert(event.locationInWindow, from: nil)) else { return }
         heldButtons.append(button)
         send(.down(button), event)

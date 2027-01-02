@@ -3,7 +3,7 @@ import XCTest
 
 final class LocalInterfaceTests: XCTestCase {
     private let otherStates: [CaptureState] = [
-        .inactive, .releasedByUser, .limited(.needsPermission), .limited(.secureInput), .limited(.tapFailed)
+        .inactive, .released, .limited(.needsPermission), .limited(.secureInput), .limited(.tapFailed)
     ]
 
     private func hidden(_ state: CaptureState, coversDisplay: Bool = false, isDockAutoHiding: Bool = true) -> LocalInterface {
@@ -19,6 +19,13 @@ final class LocalInterfaceTests: XCTestCase {
 
     func testANormalWindowLeavesADockAloneThatIsAlwaysThere() {
         XCTAssertEqual(hidden(.captured, isDockAutoHiding: false), [])
+    }
+
+    func testNothingChangesWhileAnotherAppIsActive() {
+        XCTAssertEqual(LocalInterface.momentToChange(isAppActive: false, hasKeyWindow: false), .whenActive)
+        XCTAssertEqual(LocalInterface.momentToChange(isAppActive: false, hasKeyWindow: true), .whenActive)
+        XCTAssertEqual(LocalInterface.momentToChange(isAppActive: true, hasKeyWindow: false), .later)
+        XCTAssertEqual(LocalInterface.momentToChange(isAppActive: true, hasKeyWindow: true), .now)
     }
 
     func testFullScreenHidesEverythingWhoeverGetsTheKeys() {

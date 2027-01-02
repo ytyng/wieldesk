@@ -7,6 +7,7 @@ import WieldeskCore
 enum LocalInterfaceOptions {
     /// Several session windows report here, also those that are not active.
     private static weak var owner: AnyObject?
+    private static var wanted: NSApplication.PresentationOptions = []
     private static var lastReason = ""
 
     /// The user's setting as it is now: the Dock's preferences change while
@@ -30,15 +31,38 @@ enum LocalInterfaceOptions {
         var options: NSApplication.PresentationOptions = []
         if parts.contains(.dock) { options.insert(.hideDock) }
         if parts.contains(.menuBar) { options.formUnion([.hideDock, .hideMenuBar]) }
-        let isChanged = NSApp.presentationOptions != options
-        if isChanged { NSApp.presentationOptions = options }
-        guard isChanged || reason != lastReason else { return }
-        lastReason = reason
+        let isChanged = wanted != options
+        wanted = options
+        apply()
+        if isChanged || reason != lastReason {
+            lastReason = reason
+            log(reason)
+        }
+    }
+
+    /// Also to be called when the app becomes active: the session that wanted
+    /// something else may be gone by then.
+    static func apply() {
+        guard NSApp.presentationOptions != wanted else { return }
+        switch LocalInterface.momentToChange(isAppActive: NSApp.isActive, hasKeyWindow: NSApp.keyWindow != nil) {
+        case .now:
+            NSApp.presentationOptions = wanted
+        case .later:
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                if NSApp.isActive { NSApp.presentationOptions = wanted }
+            }
+        case .whenActive:
+            break
+        }
+    }
+
+    private static func log(_ reason: String) {
+        let asked = wanted
         // macOS applies the options a little later.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
             let inEffect = NSApp.currentSystemPresentationOptions
             logger.notice("""
-            presentation: \(reason, privacy: .public), asked \(options.rawValue), \
+            presentation: \(reason, privacy: .public), active \(NSApp.isActive), asked \(asked.rawValue), \
             app \(NSApp.presentationOptions.rawValue), system \(inEffect.rawValue)
             """)
         }
