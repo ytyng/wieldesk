@@ -155,9 +155,13 @@ struct KeyMapper {
     /// servers press and release Shift by themselves if a character does not fit it.
     private func typed(_ keys: [RemoteKey]) -> [RemoteKey] {
         guard let last = keys.last else { return [] }
+        if KeyNames.isPosition(last.keyCode) { return keys.dropLast() + [RemoteKey(keyCode: last.keyCode)] }
         let hasShift = (wanted + keys).contains { [56, 60].contains($0.keyCode) }
         let text = (hasShift ? last.shiftedText : last.plainText) ?? last.text
-        return keys.dropLast() + [RemoteKey(keyCode: last.keyCode, text: text)]
+        // Two held keys may type the same, one of them by the map: to the remote
+        // computer that is one key, wherever this Mac has them.
+        let same = text == nil ? nil : down.first { $0.text == text }
+        return keys.dropLast() + [same ?? RemoteKey(keyCode: last.keyCode, text: text)]
     }
 
     /// What the remote computer should have down.

@@ -62,6 +62,12 @@ enum KeyNames {
         isRemote ? remoteOnly + positions.filter { $0.name != "fn" } : positions
     }
 
+    private static let positionCodes = Set(positions.map(\.keyCode))
+
+    /// Whether the position alone says what the key is. The layout still gives
+    /// some of these a text, such as Space and Return.
+    static func isPosition(_ keyCode: UInt16) -> Bool { positionCodes.contains(keyCode) }
+
     /// Keys known by what they type, wherever the layout has them. The position
     /// is that of a US keyboard.
     static let characters: [(name: String, character: Character, keyCode: UInt16)] = [

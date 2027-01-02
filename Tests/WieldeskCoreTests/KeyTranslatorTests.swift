@@ -479,6 +479,31 @@ final class KeyTranslatorTests: XCTestCase {
         expect("+left_control +a -a -left_control")
     }
 
+    func testAKeyAndAMappedOneForTheSameAreUpWhenBothAre() {
+        // Arrange
+        use(KeyMap(["f5=space", "f6=b"].map { try! KeyMap.Entry($0) }))
+
+        // Act
+        press("f5")
+        press("space", types: " ")
+        release("f5")
+
+        // Assert
+        expect("+space +space")
+        release("space")
+        expect("-space")
+
+        // Act: a layout with another letter at the place of n
+        press("f6")
+        press("n", types: "b")
+        release("f6")
+
+        // Assert
+        expect("+b +b")
+        release("n")
+        expect("-b")
+    }
+
     func testTargetsAndOtherKeysThatHoldShiftCountToo() {
         // Arrange
         use(KeyMap(["f5=shift+1", "f6=shift", "f7=slash"].map { try! KeyMap.Entry($0) }))
