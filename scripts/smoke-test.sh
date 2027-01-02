@@ -8,30 +8,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-OUT=$1
-mkdir -p "$OUT"
-CONFIG="$HOME/.config/wieldesk/config.yaml"
-[ ! -e "$CONFIG" ] || { echo "Error: $CONFIG exists." >&2; exit 1; }
-
-started=()
-trap 'kill "${started[@]}" 2>/dev/null || true; rm -f "$CONFIG"' EXIT
-mkdir -p "$(dirname "$CONFIG")"
-# The connection comes from a command, as it would from 1Password.
-cat > "$OUT/connections.yaml" <<'YAML'
-connections:
-  - name: fake server
-    protocol: vnc
-    host: 127.0.0.1
-    port: 5999
-YAML
-cat > "$CONFIG" <<YAML
-settings:
-  release_shortcut: control+option+command+escape
-config_override_command: cat "$PWD/$OUT/connections.yaml"
-YAML
-
-python3 scripts/fake-server.py 5999 > "$OUT/server.log" &
-started+=($!)
+source scripts/smoke-test/helpers.sh
 
 run() { # picture arguments...
   local picture=$1; shift
@@ -51,57 +28,13 @@ run session --connect "fake server"
 cat "$OUT/server.log"
 grep -q "screen sent" "$OUT/server.log" || { echo "Error: the app never asked for the screen." >&2; exit 1; }
 
-press() { # key codes of modifiers, then of a key
-  osascript -l JavaScript - "$@" <<'JS'
-ObjC.import('CoreGraphics')
-const flagsOf = { 59: 0x40001, 58: 0x80020, 55: 0x100008 }
-function run(codes) {
-  const keys = codes.map(code => [+code, flagsOf[code] || 0])
-  let flags = 0
-  function post(code, isDown) {
-    const event = $.CGEventCreateKeyboardEvent(null, code, isDown)
-    $.CGEventSetFlags(event, flags)
-    $.CGEventPost($.kCGHIDEventTap, event)
-    delay(0.03)
-  }
-  for (const [code, flag] of keys) { flags |= flag; post(code, true) }
-  for (const [code, flag] of keys.reverse()) { flags &= ~flag; post(code, false) }
-}
-JS
-}
-key() { # code down|up: one half of a key press
-  osascript -l JavaScript - "$1" "$2" <<'JS'
-ObjC.import('CoreGraphics')
-function run([code, half]) {
-  $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateKeyboardEvent(null, +code, half === 'down'))
-  delay(0.05)
-}
-JS
-}
-press_release_shortcut() { press 59 58 55 53; }
-press_full_screen() { press 59 55 3; }
-
-swiftc -O -o "$OUT/pointer" scripts/smoke-test/pointer.swift &
-compilers=($!)
-clang -fobjc-arc -framework Cocoa -o "$OUT/second-display" scripts/smoke-test/second-display.m &
-compilers+=($!)
-for compiler in "${compilers[@]}"; do wait "$compiler"; done
-
-failed=0
-
 size=$(sips -g pixelWidth -g pixelHeight "$OUT/list.png" | awk '/pixel/ { print $2 }' | paste -sd x -)
 width=${size%x*}
 height=${size#*x}
 echo "display: $size"
 
 # A Dock that hides automatically, as many people have it, and a second display.
-defaults write com.apple.dock autohide -bool true
-killall Dock
-"$OUT/second-display" &
-second_display=$!
-started+=("$second_display")
-sleep 4
-"$OUT/pointer" displays | tee "$OUT/displays.txt"
+add_display
 
 shots() { # name
   local files=() i=0
@@ -137,25 +70,12 @@ expect_dock() { # name displays
   [ "$count" = "$2" ] || { echo "Error: the Dock came out on $count displays instead of $2: $1" >&2; failed=1; }
 }
 
-app_log() {
-  log show --last 2m --style compact --predicate 'subsystem == "com.ytyng.wieldesk"'
-}
-
-capture_state() {
-  app_log | sed -n 's/.*keys: //p' | tail -n 1
-}
-
 expect_dock without-a-session "$displays"
 [ "$failed" = 0 ] || { echo "Error: the Dock does not come out at all, so this proves nothing." >&2; exit 1; }
 
 # Started from here and not through open, the app may use this shell's
 # permission to control the Mac, if it has one. A click on the remote screen
 # makes it active; open would bring up the connection list.
-read -r main_x main_y main_width main_height < "$OUT/displays.txt"
-click_remote_screen() {
-  "$OUT/pointer" click $((main_x + main_width / 2)) $((main_y + main_height / 2))
-}
-
 for mode in window full-screen; do
   arguments=(--connect "fake server")
   [ "$mode" = window ] || arguments+=(--full-screen)
@@ -178,23 +98,15 @@ for mode in window full-screen; do
   sleep 1
   after=$(capture_state)
   echo "keys after the shortcut: $after"
-  [ "$state" != captured ] || [ "$after" = releasedByUser ] || { echo "Error: the keys are not released." >&2; failed=1; }
+  [ "$state" != captured ] || [ "$after" = released ] || { echo "Error: the keys are not released." >&2; failed=1; }
   expect_dock "$mode-released" "$displays"
   app_log | grep "presentation:" | sed 's/.*presentation/presentation/' | tail -n 8
   kill "$app"
   wait "$app" 2>/dev/null || true
 done
+
 # The connection list, with real clicks: the session covers the first display,
 # so the list has to be on the second.
-covers_display() {
-  app_log | sed -n 's/.*presentation:.*full screen \([a-z]*\),.*/\1/p' | tail -n 1
-}
-
-expect() { # what actual wanted
-  echo "list, $1: $2"
-  [ "$2" = "$3" ] || { echo "Error: $1 should be $3." >&2; failed=1; }
-}
-
 click_button() { # title
   local display x y
   read -r display x y < <("$OUT/pointer" find "$app" "$1" || true)
@@ -229,7 +141,7 @@ if [ "$(capture_state)" = captured ]; then
   list_shots left
   press 36
   sleep 1.5
-  expect "keys after Return, which shows the window" "$(capture_state)" captured
+  expect "keys after Return, which shows the window" "$(capture_state)" released
 
   # To the list through the Dock, as somebody does who cannot see it.
   read -r x y w h < <(tail -n 1 "$OUT/displays.txt")
@@ -245,7 +157,7 @@ if [ "$(capture_state)" = captured ]; then
   sent=$(count "screen sent")
   press 36
   sleep 1.5
-  expect "keys after Return in the list" "$(capture_state)" captured
+  expect "keys after Return in the list" "$(capture_state)" released
   expect "sessions" "$(count 'screen sent')" "$sent"
 else
   echo "::warning::No permission here: the connection list was not tried with clicks."
@@ -269,7 +181,7 @@ if [ "$(capture_state)" = captured ]; then
   click_button Reconnect
   sleep 2
   expect "screens after Reconnect" "$(count 'screen sent')" $((sent + 1))
-  expect "keys after Reconnect" "$(capture_state)" captured
+  expect "keys after Reconnect" "$(capture_state)" released
   click_button "Enter Full Screen"
   expect "full screen again" "$(covers_display)" true
   expect "keys in full screen again" "$(capture_state)" captured

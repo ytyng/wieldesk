@@ -25,4 +25,4 @@ Native macOS remote desktop client (Swift, AppKit, SwiftPM).
 - `scripts/make-app.sh` builds `dist/Wieldesk.app`.
 - `swift test -c release -Xswiftc -enable-testing` runs the tests.
 - After changing a dependency: pin it exactly, update the lists in `scripts/generate-third-party-notices.sh` and `vendor-licenses/`, and run that script.
-- `scripts/smoke-test.sh` is for the test workflow. It starts the app with a configuration file of its own.
+- `scripts/smoke-test.sh` and `scripts/focus-test.sh` are for the test workflow. They start the app with a configuration file of their own, and change settings of the Mac.

@@ -6,6 +6,7 @@
 //   pointer click X Y
 //   pointer find PID TITLE       prints the display, x and y of a button or a
 //                                Dock icon that can be pressed
+//   pointer title PID TITLE      the same of a window's title bar
 import ApplicationServices
 import Foundation
 
@@ -36,18 +37,18 @@ func attribute<Value>(_ name: String, of element: AXUIElement) -> Value? {
     return value as? Value
 }
 
-func find(_ title: String, in element: AXUIElement) -> CGPoint? {
+func find(_ title: String, _ roles: [String], in element: AXUIElement) -> CGPoint? {
     let role: String? = attribute(kAXRoleAttribute, of: element)
-    if ["AXButton", "AXDockItem"].contains(role), attribute(kAXTitleAttribute, of: element) == title,
+    if let role, roles.contains(role), attribute(kAXTitleAttribute, of: element) == title,
        attribute(kAXEnabledAttribute, of: element) ?? true {
         var frame = CGRect.zero
         var value: CFTypeRef?
         AXUIElementCopyAttributeValue(element, "AXFrame" as CFString, &value)
         guard let value, AXValueGetValue(value as! AXValue, .cgRect, &frame) else { return nil }
-        return CGPoint(x: frame.midX, y: frame.midY)
+        return CGPoint(x: frame.midX, y: role == "AXWindow" ? frame.minY + 14 : frame.midY)
     }
     let children: [AXUIElement] = attribute(kAXChildrenAttribute, of: element) ?? []
-    return children.lazy.compactMap { find(title, in: $0) }.first
+    return children.lazy.compactMap { find(title, roles, in: $0) }.first
 }
 
 let arguments = CommandLine.arguments.dropFirst()
@@ -55,9 +56,10 @@ if arguments.first == "displays" {
     for display in displays {
         print(Int(display.minX), Int(display.minY), Int(display.width), Int(display.height))
     }
-} else if arguments.first == "find" {
+} else if let command = arguments.first, ["find", "title"].contains(command) {
     let words = Array(arguments)
-    guard let point = find(words[2], in: AXUIElementCreateApplication(pid_t(words[1])!)) else {
+    let roles = command == "title" ? ["AXWindow"] : ["AXButton", "AXDockItem"]
+    guard let point = find(words[2], roles, in: AXUIElementCreateApplication(pid_t(words[1])!)) else {
         print("none")
         exit(1)
     }

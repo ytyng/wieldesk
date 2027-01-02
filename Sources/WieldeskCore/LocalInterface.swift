@@ -19,4 +19,22 @@ public struct LocalInterface: OptionSet, Sendable {
         if coversDisplay { return [.dock, .menuBar] }
         return state == .captured && isDockAutoHiding ? .dock : []
     }
+
+    public enum Moment: Equatable, Sendable {
+        case now
+        /// The app may be on its way out. Look again a little later.
+        case later
+        case whenActive
+    }
+
+    /// When the app may change what it keeps away.
+    ///
+    /// Never while another app is active: macOS 27 then draws the menu bar of the
+    /// covered display again, and makes the app it belongs to the active one. The
+    /// user clicked another window and could not type there. macOS suspends the
+    /// setting for that time anyway.
+    public static func momentToChange(isAppActive: Bool, hasKeyWindow: Bool) -> Moment {
+        guard isAppActive else { return .whenActive }
+        return hasKeyWindow ? .now : .later
+    }
 }

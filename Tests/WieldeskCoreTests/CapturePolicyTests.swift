@@ -8,6 +8,7 @@ final class CapturePolicyTests: XCTestCase {
         conditions.isWindowKey = true
         conditions.isAppActive = true
         conditions.hasPermission = true
+        conditions.giveKeys()
         change(&conditions)
         return conditions
     }
@@ -34,12 +35,17 @@ final class CapturePolicyTests: XCTestCase {
         }
     }
 
-    func testAfterTheReleaseShortcutKeysStayLocal() {
-        let state = CaptureState(conditions { $0.isReleasedByUser = true })
+    func testKeysStayLocalUntilTheUserGivesThem() {
+        for hasPermission in [true, false] {
+            let state = CaptureState(conditions {
+                $0.takeKeysBack()
+                $0.hasPermission = hasPermission
+            })
 
-        XCTAssertEqual(state, .releasedByUser)
-        XCTAssertFalse(state.wantsTap)
-        XCTAssertFalse(state.sendsKeys)
+            XCTAssertEqual(state, .released)
+            XCTAssertFalse(state.wantsTap)
+            XCTAssertFalse(state.sendsKeys)
+        }
     }
 
     func testWithoutPermissionKeysGoThroughTheWindow() {
@@ -63,5 +69,136 @@ final class CapturePolicyTests: XCTestCase {
         XCTAssertEqual(state, .limited(.tapFailed))
         XCTAssertFalse(state.wantsTap)
         XCTAssertTrue(state.sendsKeys)
+    }
+
+    // MARK: Who has the keys
+
+    private let start = Date(timeIntervalSince1970: 0)
+
+    func testANewConnectionDoesNotCapture() {
+        var conditions = CaptureConditions()
+        conditions.gotKeyboard(inFullScreen: false, at: start)
+
+        XCTAssertFalse(conditions.wantsKeys)
+    }
+
+    func testANormalWindowNeedsAClickAgainAfterLosingTheKeyboard() {
+        // Arrange
+        var conditions = conditions()
+
+        // Act
+        conditions.lostKeyboard(at: start)
+        conditions.gotKeyboard(inFullScreen: false, at: start)
+        let wantsKeysOnReturn = conditions.wantsKeys
+        conditions.giveKeys()
+
+        // Assert
+        XCTAssertFalse(wantsKeysOnReturn)
+        XCTAssertTrue(conditions.wantsKeys)
+    }
+
+    func testFullScreenTakesTheKeysOnReturn() {
+        var conditions = conditions()
+        conditions.lostKeyboard(at: start)
+        XCTAssertFalse(conditions.wantsKeys)
+
+        conditions.gotKeyboard(inFullScreen: true, at: start)
+
+        XCTAssertTrue(conditions.wantsKeys)
+    }
+
+    func testAClickThatComesBeforeTheKeyboardCounts() {
+        var conditions = conditions { $0.takeKeysBack() }
+
+        conditions.giveKeys()
+        conditions.gotKeyboard(inFullScreen: false, at: start)
+
+        XCTAssertTrue(conditions.wantsKeys)
+    }
+
+    func testASheetGivesTheKeysBackUnlessAnotherAppCameInBetween() {
+        // Arrange
+        var stayed = conditions { $0.hasSheet = true }
+        var left = stayed
+
+        // Act
+        stayed.lostKeyboard(at: start)
+        left.lostKeyboard(at: start)
+        left.isAppActive = false
+        left.lostKeyboard(at: start)
+
+        // Assert
+        XCTAssertTrue(stayed.wantsKeys)
+        XCTAssertFalse(left.wantsKeys)
+    }
+
+    func testAMenuDoesNotEndWhatWasOn() {
+        var conditions = conditions { $0.isMenuOpen = true }
+        XCTAssertEqual(CaptureState(conditions), .inactive)
+
+        conditions.isMenuOpen = false
+
+        XCTAssertEqual(CaptureState(conditions), .captured)
+    }
+
+    func testUnlockingGoesOnWhateverTheLockScreenTookFirst() {
+        for losesKeyboardFirst in [true, false] {
+            for comesBackFirst in [true, false] {
+                // Arrange
+                var conditions = conditions()
+
+                // Act
+                if losesKeyboardFirst { conditions.lostKeyboard(at: start) }
+                conditions.lockedScreen(at: start + 1)
+                if !losesKeyboardFirst { conditions.lostKeyboard(at: start + 1) }
+                conditions.isAppActive = false
+                conditions.isWindowKey = false
+                if comesBackFirst { conditions.gotKeyboard(inFullScreen: false, at: start + 100) }
+                conditions.unlockedScreen(at: start + 100)
+                if !comesBackFirst { conditions.gotKeyboard(inFullScreen: false, at: start + 101) }
+
+                // Assert
+                XCTAssertTrue(conditions.wantsKeys, "\(losesKeyboardFirst) \(comesBackFirst)")
+            }
+        }
+    }
+
+    func testUnlockingDoesNotCaptureWhatWasNotOn() {
+        // Arrange
+        var released = conditions { $0.takeKeysBack() }
+        var left = conditions()
+
+        // Act
+        released.lockedScreen(at: start)
+        released.unlockedScreen(at: start + 10)
+        released.gotKeyboard(inFullScreen: false, at: start + 10)
+        left.lostKeyboard(at: start)
+        left.lockedScreen(at: start + 60)
+        left.unlockedScreen(at: start + 70)
+        left.gotKeyboard(inFullScreen: false, at: start + 70)
+
+        // Assert
+        XCTAssertFalse(released.wantsKeys)
+        XCTAssertFalse(left.wantsKeys)
+    }
+
+    func testAReturnLongAfterUnlockingNeedsAClick() {
+        var conditions = conditions()
+        conditions.lockedScreen(at: start)
+        conditions.isAppActive = false
+        conditions.unlockedScreen(at: start + 10)
+
+        conditions.lostKeyboard(at: start + 10)
+        conditions.gotKeyboard(inFullScreen: false, at: start + 60)
+
+        XCTAssertFalse(conditions.wantsKeys)
+    }
+
+    func testGivingTheKeysTriesAFailedTapAgain() {
+        var conditions = conditions { $0.hasTapFailed = true }
+
+        conditions.giveKeys()
+
+        XCTAssertEqual(CaptureState(conditions), .captured)
     }
 }

@@ -94,8 +94,8 @@ final class StatusBar: NSView {
         switch state {
         case .captured:
             set("keyboard.fill", .systemGreen, "All keys go to \(name). Press \(shortcut.symbols) to release them.")
-        case .releasedByUser:
-            set("keyboard", .secondaryLabelColor, "Keys stay on this Mac. Click the remote screen to send them to \(name).")
+        case .released:
+            set("keyboard", .secondaryLabelColor, "Click the remote screen to send your keys to \(name).")
         case .inactive:
             set("keyboard", .secondaryLabelColor, "Keys stay on this Mac while this window is not active.")
         case .limited(.needsPermission):

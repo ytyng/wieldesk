@@ -1,3 +1,5 @@
+import Foundation
+
 /// What decides where the keyboard goes while a session window exists.
 public struct CaptureConditions: Equatable, Sendable {
     public var isConnected = false
@@ -7,20 +9,75 @@ public struct CaptureConditions: Equatable, Sendable {
     public var isMenuOpen = false
     /// False while the screen is locked or another user is switched in.
     public var isUserSessionActive = true
-    /// The user pressed the release shortcut and has not come back since.
-    public var isReleasedByUser = false
+    /// Whether the user gave the keys to the session and has not taken them back.
+    public private(set) var wantsKeys = false
     public var hasPermission = false
     /// Another app has asked for secure input: event taps get no keys.
     public var isSecureInputOn = false
     public var hasTapFailed = false
 
+    private var lostAt = Date.distantPast
+    private var unlockedAt = Date.distantPast
+    /// The lock screen took the keyboard, and not the user.
+    private var resumesAfterLock = false
+
     public init() {}
+
+    // MARK: What the user does
+
+    /// A click on the remote picture, or a command that says so.
+    public mutating func giveKeys() {
+        wantsKeys = true
+        hasTapFailed = false
+    }
+
+    /// The release shortcut, a click on the title bar, or leaving full screen.
+    public mutating func takeKeysBack() {
+        wantsKeys = false
+        resumesAfterLock = false
+    }
+
+    /// The window got the keyboard. In a normal window this may be a click on
+    /// the title bar or a switch of the app, which is no reason to send keys.
+    /// In full screen there is nothing else the user could want.
+    public mutating func gotKeyboard(inFullScreen: Bool, at date: Date = Date()) {
+        let isUnlocking = !isUserSessionActive || date.timeIntervalSince(unlockedAt) < Self.lockDelay
+        if inFullScreen || (resumesAfterLock && isUnlocking) { giveKeys() }
+        resumesAfterLock = false
+    }
+
+    /// Another window or app got the keyboard. A sheet and the lock screen give
+    /// it back.
+    public mutating func lostKeyboard(at date: Date = Date()) {
+        guard !hasSheet || !isAppActive, isUserSessionActive, wantsKeys else { return }
+        wantsKeys = false
+        lostAt = date
+    }
+
+    /// The screen was locked, or another user is at it.
+    public mutating func lockedScreen(at date: Date = Date()) {
+        guard isUserSessionActive else { return }
+        // The lock screen may take the keyboard before it is announced.
+        resumesAfterLock = wantsKeys || date.timeIntervalSince(lostAt) < Self.lockDelay
+        isUserSessionActive = false
+    }
+
+    public mutating func unlockedScreen(at date: Date = Date()) {
+        guard !isUserSessionActive else { return }
+        isUserSessionActive = true
+        unlockedAt = date
+        // Or the keyboard comes back a little later.
+        if resumesAfterLock, isWindowKey, isAppActive { giveKeys() }
+    }
+
+    private static let lockDelay: TimeInterval = 2
 }
 
 public enum CaptureState: Equatable, Sendable {
     /// Keys are none of the session's business now.
     case inactive
-    case releasedByUser
+    /// The window is active, but the keys stay on this Mac.
+    case released
     /// Every key goes to the remote computer and to nothing else.
     case captured
     /// Keys reach the remote computer, but macOS and other apps act on
@@ -39,8 +96,8 @@ public enum CaptureState: Equatable, Sendable {
             self = .inactive
             return
         }
-        if conditions.isReleasedByUser {
-            self = .releasedByUser
+        if !conditions.wantsKeys {
+            self = .released
         } else if !conditions.hasPermission {
             self = .limited(.needsPermission)
         } else if conditions.hasTapFailed {
@@ -56,7 +113,7 @@ public enum CaptureState: Equatable, Sendable {
     /// its own, in full screen.
     public var needsAttention: Bool {
         switch self {
-        case .limited, .releasedByUser: true
+        case .limited, .released: true
         case .captured, .inactive: false
         }
     }
@@ -72,7 +129,7 @@ public enum CaptureState: Equatable, Sendable {
     public var sendsKeys: Bool {
         switch self {
         case .captured, .limited: true
-        case .inactive, .releasedByUser: false
+        case .inactive, .released: false
         }
     }
 }
