@@ -18,7 +18,7 @@ struct KeyMapper {
 
     private struct HeldModifier {
         let keyCode: UInt16
-        let keys: [RemoteKey]
+        var keys: [RemoteKey]
         var state = ModifierState.fresh
     }
 
@@ -93,7 +93,7 @@ struct KeyMapper {
         guard !modifiers.contains(where: { $0.keyCode == key.keyCode }) else { return [] }
         let isRight = KeyNames.modifiers.contains { $0.right == key.keyCode }
         let keys = map.target(of: key)?.remoteKeys(prefersRight: isRight) ?? [key]
-        modifiers.append(HeldModifier(keyCode: key.keyCode, keys: typed(keys)))
+        modifiers.append(HeldModifier(keyCode: key.keyCode, keys: keys))
         // In the middle of a drag it changes what the drag does.
         if buttonCount > 0, switcher == nil { sendModifiers() }
         return update()
@@ -103,7 +103,7 @@ struct KeyMapper {
         guard let index = modifiers.firstIndex(where: { $0.keyCode == keyCode }) else { return [] }
         var events: [RemoteKeyEvent] = []
         if modifiers[index].state == .fresh, switcher == nil {
-            for index in modifiers.indices where modifiers[index].state == .fresh { modifiers[index].state = .sent }
+            for index in modifiers.indices where modifiers[index].state == .fresh { send(at: index) }
             events = update()
         }
         modifiers.remove(at: index)
@@ -117,7 +117,11 @@ struct KeyMapper {
             // A modifier pressed meanwhile counts for the repeats, but not as a
             // part of the combination that the key already stands for.
             for index in modifiers.indices where modifiers[index].state == .fresh {
-                modifiers[index].state = repeated.used.contains(modifiers[index].keyCode) ? .silent : .sent
+                if repeated.used.contains(modifiers[index].keyCode) {
+                    modifiers[index].state = .silent
+                } else {
+                    send(at: index)
+                }
             }
             let events = update()
             lonely = []
@@ -146,8 +150,20 @@ struct KeyMapper {
 
     private mutating func sendModifiers(except silent: Set<UInt16> = []) {
         for index in modifiers.indices {
-            modifiers[index].state = silent.contains(modifiers[index].keyCode) ? .silent : .sent
+            if silent.contains(modifiers[index].keyCode) {
+                modifiers[index].state = .silent
+            } else {
+                send(at: index)
+            }
         }
+    }
+
+    /// A map may let a modifier type a character, which depends on the Shift
+    /// that goes out with it, and not on what was down when it was pressed.
+    private mutating func send(at index: Int) {
+        guard modifiers[index].state != .sent else { return }
+        modifiers[index].keys = typed(modifiers[index].keys)
+        modifiers[index].state = .sent
     }
 
     /// The keys with what the last one types. That follows the Shift which the

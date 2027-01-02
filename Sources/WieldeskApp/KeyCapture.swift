@@ -73,8 +73,11 @@ final class KeyCapture: @unchecked Sendable {
     /// Sends a pointer event, after the modifiers that belong to it.
     @MainActor
     func send(_ event: RemotePointerEvent) {
-        lock.withLock { translator.handle(event.action).forEach(session.send) }
-        session.send(event)
+        // Together, or the tap's thread could let go of a modifier before the click.
+        lock.withLock {
+            translator.handle(event.action).forEach(session.send)
+            session.send(event)
+        }
     }
 
     @MainActor

@@ -504,6 +504,20 @@ final class KeyTranslatorTests: XCTestCase {
         expect("-b")
     }
 
+    func testAModifierThatTypesALetterFollowsTheShiftBeforeIt() {
+        // Arrange
+        use(KeyMap([try! KeyMap.Entry("command=a")]))
+
+        // Act
+        press("shift")
+        press("command")
+        release("command")
+        release("shift")
+
+        // Assert
+        expect("+left_shift +A -A -left_shift")
+    }
+
     func testTargetsAndOtherKeysThatHoldShiftCountToo() {
         // Arrange
         use(KeyMap(["f5=shift+1", "f6=shift", "f7=slash"].map { try! KeyMap.Entry($0) }))
