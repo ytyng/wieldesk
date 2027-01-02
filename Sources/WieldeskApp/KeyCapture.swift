@@ -123,7 +123,8 @@ final class KeyCapture: @unchecked Sendable {
                     RemoteKey(
                         keyCode: keyCode,
                         text: text(isShifted: flags & ModifierBits.shift != 0),
-                        plainText: text(isShifted: false)
+                        plainText: text(isShifted: false),
+                        shiftedText: text(isShifted: true)
                     ),
                     isRepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0
                 )

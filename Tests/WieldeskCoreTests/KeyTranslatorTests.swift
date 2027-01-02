@@ -14,6 +14,8 @@ final class KeyTranslatorTests: XCTestCase {
         (flags, log, remoteDown) = (0, [], [])
     }
 
+    private let shifted = ["1": "!"]
+
     private func useWindows(_ more: String...) {
         var map = KeyMap.preset("windows")!
         more.forEach { map.set(try! KeyMap.Entry($0)) }
@@ -53,7 +55,8 @@ final class KeyTranslatorTests: XCTestCase {
             let character = KeyNames.characters.first { $0.name == name }.map { String($0.character) }
             let isShifted = flags & ModifierBits.shift != 0
             let key = RemoteKey(
-                keyCode: keyCode, text: text ?? (isShifted ? character?.uppercased() : character), plainText: plain ?? text ?? character
+                keyCode: keyCode, text: text ?? (isShifted ? character?.uppercased() : character), plainText: plain ?? text ?? character,
+                shiftedText: text ?? shifted[name] ?? character?.uppercased()
             )
             outcome = translator.handle(.down(key, isRepeat: false), flags: flags, sendsUpAtOnce: upAtOnce)
         }
@@ -434,6 +437,46 @@ final class KeyTranslatorTests: XCTestCase {
         release("control")
 
         expect("+home +home -home")
+    }
+
+    func testAModifierThatComesAfterTheKeyIsNotPartOfItsCombination() {
+        // Arrange
+        useWindows("control+right=home")
+        press("right")
+
+        // Act
+        press("control")
+        press("right")
+        release("right")
+        release("control")
+
+        // Assert
+        expect("+right +left_windows +right -right -left_windows")
+    }
+
+    func testLettersFollowTheShiftOfTheRemoteComputer() {
+        // Arrange
+        use(KeyMap([try! KeyMap.Entry("command=shift"), try! KeyMap.Entry("shift=control")]))
+
+        // Act
+        press("command")
+        press("a")
+        release("a")
+        press("1")
+        release("1")
+        release("command")
+
+        // Assert
+        expect("+left_shift +A -A +! -! -left_shift")
+
+        // Act
+        press("shift")
+        press("a")
+        release("a")
+        release("shift")
+
+        // Assert
+        expect("+left_control +a -a -left_control")
     }
 
     func testBothCommandKeysHoldTheListOfWindows() {

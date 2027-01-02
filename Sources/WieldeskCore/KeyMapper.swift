@@ -24,8 +24,9 @@ struct KeyMapper {
 
     private let map: KeyMap
     private var modifiers: [HeldModifier] = []
-    /// The other held keys, with what each was sent as.
-    private var held: [(keyCode: UInt16, keys: [RemoteKey])] = []
+    /// The other held keys, with what each was sent as, and the modifiers that
+    /// its combination used up.
+    private var held: [(keyCode: UInt16, keys: [RemoteKey], used: Set<UInt16>)] = []
     /// Modifiers that stay down after a combination with Tab, as long as its own
     /// are held: the list of windows closes when Alt goes up.
     private var switcher: (keys: [RemoteKey], owners: Set<UInt16>)?
@@ -112,19 +113,20 @@ struct KeyMapper {
     }
 
     private mutating func keyDown(_ key: RemoteKey) -> [RemoteKeyEvent] {
-        if let sent = held.first(where: { $0.keyCode == key.keyCode })?.keys.last {
+        if let repeated = held.first(where: { $0.keyCode == key.keyCode }), let sent = repeated.keys.last {
             // A modifier pressed meanwhile counts for the repeats, but not as a
             // part of the combination that the key already stands for.
-            let used = map.combination(key, held: modifiers.map(\.keyCode))?.modifiers ?? []
             for index in modifiers.indices where modifiers[index].state == .fresh {
-                modifiers[index].state = used.contains(modifiers[index].keyCode) ? .silent : .sent
+                modifiers[index].state = repeated.used.contains(modifiers[index].keyCode) ? .silent : .sent
             }
             let events = update()
             lonely = []
             return events + [RemoteKeyEvent(key: sent, isDown: true)]
         }
         var keys: [RemoteKey]
+        var usedUp: Set<UInt16> = []
         if let (target, used) = map.combination(key, held: modifiers.map(\.keyCode)) {
+            usedUp = used
             sendModifiers(except: used)
             keys = withShift(target.remoteKeys())
             let isSwitcher = keys.count > 1 && keys.last?.keyCode == Self.tab
@@ -135,10 +137,10 @@ struct KeyMapper {
                 sendModifiers()
             }
             keys = map.target(of: key).map { withShift($0.remoteKeys()) }
-                ?? [RemoteKey(keyCode: key.keyCode, text: key.text)]
+                ?? [RemoteKey(keyCode: key.keyCode, text: text(of: key))]
         }
         let isDownAlready = keys.last.map(down.contains) ?? false
-        held.append((key.keyCode, keys))
+        held.append((key.keyCode, keys, usedUp))
         return update() + (isDownAlready ? [RemoteKeyEvent(key: keys.last!, isDown: true)] : [])
     }
 
@@ -148,12 +150,20 @@ struct KeyMapper {
         }
     }
 
+    private func hasShift(with keys: [RemoteKey] = []) -> Bool {
+        let pressed = modifiers.filter { $0.state == .sent }.flatMap(\.keys) + keys
+        return pressed.contains { [56, 60].contains($0.keyCode) }
+    }
+
+    /// What a key without an entry types with the Shift that the remote computer
+    /// has, which a map can make another one than that of this Mac.
+    private func text(of key: RemoteKey) -> String? {
+        (hasShift() ? key.shiftedText : key.plainText) ?? key.text
+    }
+
     /// Servers press and release Shift by themselves if a letter does not fit it.
     private func withShift(_ keys: [RemoteKey]) -> [RemoteKey] {
-        let pressed = modifiers.filter { $0.state == .sent }.flatMap(\.keys) + keys
-        guard let last = keys.last, let text = last.text, pressed.contains(where: { [56, 60].contains($0.keyCode) }) else {
-            return keys
-        }
+        guard let last = keys.last, let text = last.text, hasShift(with: keys) else { return keys }
         return keys.dropLast() + [RemoteKey(keyCode: last.keyCode, text: text.uppercased())]
     }
 
