@@ -3,7 +3,10 @@
 //   pointer displays             prints x y width height of each display
 //   pointer push X Y SECONDS     arrives at a point, and goes on pushing there
 //                                towards the nearer of the top and the bottom
-import CoreGraphics
+//   pointer click X Y
+//   pointer find PID TITLE       prints the display, x and y of a button or a
+//                                Dock icon that can be pressed
+import ApplicationServices
 import Foundation
 
 var ids = [CGDirectDisplayID](repeating: 0, count: 8)
@@ -18,11 +21,50 @@ func move(to point: CGPoint, by distance: Int64) {
     usleep(16000)
 }
 
+func click(_ point: CGPoint) {
+    move(to: point, by: 0)
+    for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+        CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)!
+            .post(tap: .cghidEventTap)
+        usleep(60000)
+    }
+}
+
+func attribute<Value>(_ name: String, of element: AXUIElement) -> Value? {
+    var value: CFTypeRef?
+    AXUIElementCopyAttributeValue(element, name as CFString, &value)
+    return value as? Value
+}
+
+func find(_ title: String, in element: AXUIElement) -> CGPoint? {
+    let role: String? = attribute(kAXRoleAttribute, of: element)
+    if ["AXButton", "AXDockItem"].contains(role), attribute(kAXTitleAttribute, of: element) == title,
+       attribute(kAXEnabledAttribute, of: element) ?? true {
+        var frame = CGRect.zero
+        var value: CFTypeRef?
+        AXUIElementCopyAttributeValue(element, "AXFrame" as CFString, &value)
+        guard let value, AXValueGetValue(value as! AXValue, .cgRect, &frame) else { return nil }
+        return CGPoint(x: frame.midX, y: frame.midY)
+    }
+    let children: [AXUIElement] = attribute(kAXChildrenAttribute, of: element) ?? []
+    return children.lazy.compactMap { find(title, in: $0) }.first
+}
+
 let arguments = CommandLine.arguments.dropFirst()
 if arguments.first == "displays" {
     for display in displays {
         print(Int(display.minX), Int(display.minY), Int(display.width), Int(display.height))
     }
+} else if arguments.first == "find" {
+    let words = Array(arguments)
+    guard let point = find(words[2], in: AXUIElementCreateApplication(pid_t(words[1])!)) else {
+        print("none")
+        exit(1)
+    }
+    print(displays.firstIndex { $0.contains(point) } ?? -1, Int(point.x), Int(point.y))
+} else if arguments.first == "click" {
+    let numbers = arguments.dropFirst().compactMap(Double.init)
+    click(CGPoint(x: numbers[0], y: numbers[1]))
 } else {
     let numbers = arguments.dropFirst().compactMap(Double.init)
     let target = CGPoint(x: numbers[0], y: numbers[1])

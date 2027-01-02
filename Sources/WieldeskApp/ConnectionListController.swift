@@ -1,24 +1,35 @@
 import AppKit
 import WieldeskCore
 
-/// The first window: the saved connections.
+/// The first window: the saved connections, and what can be done with the open
+/// sessions.
 @MainActor
-final class ConnectionListController: NSWindowController, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate {
+final class ConnectionListController: NSWindowController, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate,
+    NSMenuDelegate {
     private let store: ConfigurationStore
+    private let sessions: () -> [SessionWindowController]
     private let onConnect: (Connection) -> Void
-    private var connections: [Connection] = []
+    private var rows: [ConnectionRow] = []
+    private var choices = SessionChoices(nil)
 
     private let table = NSTableView()
     private let problem = NSTextField(wrappingLabelWithString: "")
     private let empty = NSTextField(labelWithString: "No connections yet. Add one to begin.")
-    private lazy var connectButton = NSButton(title: "Connect", target: self, action: #selector(connect))
+    private lazy var mainButton = actionButton([.connect, .showWindow])
+    private lazy var changeButton = actionButton([.enterFullScreen, .leaveFullScreen, .reconnect])
+    private lazy var endButton = actionButton([.disconnect, .closeWindow])
     private lazy var addButton = NSButton(title: "Add…", target: self, action: #selector(add))
     private lazy var editButton = NSButton(title: "Edit…", target: self, action: #selector(editSelection))
     private lazy var deleteButton = NSButton(title: "Delete…", target: self, action: #selector(deleteConnection))
     private lazy var reloadButton = NSButton(title: "Reload", target: self, action: #selector(reload))
 
-    init(store: ConfigurationStore, onConnect: @escaping (Connection) -> Void) {
+    init(
+        store: ConfigurationStore,
+        sessions: @escaping () -> [SessionWindowController],
+        onConnect: @escaping (Connection) -> Void
+    ) {
         self.store = store
+        self.sessions = sessions
         self.onConnect = onConnect
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 520, height: 340),
@@ -43,17 +54,23 @@ final class ConnectionListController: NSWindowController, NSWindowDelegate, NSTa
     required init?(coder: NSCoder) { fatalError("not used") }
 
     private func makeContent() -> NSView {
-        for (identifier, title, width) in [("name", "Name", 180), ("address", "Address", 280)] {
+        let columns = [("name", "Name", 140), ("address", "Address", 190), ("status", "Status", 110)]
+        for (identifier, title, width) in columns {
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(identifier))
             column.title = title
             column.width = CGFloat(width)
+            column.minWidth = identifier == "status" ? 110 : 80
             table.addTableColumn(column)
         }
         table.dataSource = self
         table.delegate = self
         table.usesAlternatingRowBackgroundColors = true
         table.target = self
-        table.doubleAction = #selector(connect)
+        table.doubleAction = #selector(openClickedRow)
+        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        let menu = NSMenu()
+        menu.delegate = self
+        table.menu = menu
         let scroll = NSScrollView()
         scroll.documentView = table
         scroll.hasVerticalScroller = true
@@ -62,9 +79,10 @@ final class ConnectionListController: NSWindowController, NSWindowDelegate, NSTa
         problem.textColor = .systemRed
         problem.isSelectable = true
         empty.textColor = .secondaryLabelColor
-        connectButton.keyEquivalent = "\r"
-        let buttons = NSStackView(views: [addButton, editButton, deleteButton, reloadButton, NSView(), connectButton])
-        let stack = NSStackView(views: [problem, scroll, buttons])
+        mainButton.keyEquivalent = "\r"
+        let sessionButtons = NSStackView(views: [NSView(), endButton, changeButton, mainButton])
+        let buttons = NSStackView(views: [addButton, editButton, deleteButton, NSView(), reloadButton])
+        let stack = NSStackView(views: [problem, scroll, sessionButtons, buttons])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 12
@@ -80,6 +98,7 @@ final class ConnectionListController: NSWindowController, NSWindowDelegate, NSTa
             stack.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             scroll.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32),
+            sessionButtons.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32),
             buttons.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32),
             empty.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
             empty.centerYAnchor.constraint(equalTo: scroll.centerYAnchor)
@@ -87,18 +106,39 @@ final class ConnectionListController: NSWindowController, NSWindowDelegate, NSTa
         return content
     }
 
-    private func show() {
-        let selected = selection?.name
-        connections = store.configuration.connections
+    /// As wide as its longest title, so that no button moves when one changes.
+    private func actionButton(_ actions: [SessionAction]) -> NSButton {
+        let button = NSButton(title: "", target: self, action: #selector(performChoice))
+        let width = actions.map { action in
+            button.title = action.title
+            return button.fittingSize.width
+        }.max() ?? 0
+        button.widthAnchor.constraint(equalToConstant: width.rounded(.up)).isActive = true
+        return button
+    }
+
+    /// - Parameters:
+    ///   - session: to be selected.
+    ///   - name: the new name of the selected connection.
+    private func show(selecting session: ConnectionRow.SessionID? = nil, renamedTo name: String? = nil) {
+        let selected = selection
+        let open = sessions()
+        rows = ConnectionRow.make(
+            saved: store.configuration.connections, sessions: open.map { (id: $0.id, connection: $0.connection) }
+        )
+        for row in rows where row.isSaved {
+            open.first { $0.id == row.session }?.adopt(row.connection)
+        }
         problem.stringValue = store.problem ?? ""
         problem.isHidden = store.problem == nil
         table.reloadData()
-        let row = connections.firstIndex { $0.name == selected } ?? (connections.isEmpty ? nil : 0)
+        let row = rows.firstIndex { session != nil && $0.session == session }
+            ?? ConnectionRow.index(of: selected, renamedTo: name, in: rows)
         if let row { table.selectRowIndexes([row], byExtendingSelection: false) }
         empty.stringValue = store.isFetching
             ? "Reading the connections… 1Password may ask you to approve."
             : "No connections yet. Add one to begin."
-        empty.isHidden = !connections.isEmpty || store.problem != nil
+        empty.isHidden = !rows.isEmpty || store.problem != nil
         window?.subtitle = store.isSaving ? "Saving…" : ""
         updateButtons()
     }
@@ -107,14 +147,89 @@ final class ConnectionListController: NSWindowController, NSWindowDelegate, NSTa
         store.reload(fetchesAgain: true)
     }
 
-    private var selection: Connection? {
-        connections.indices.contains(table.selectedRow) ? connections[table.selectedRow] : nil
+    private var selection: ConnectionRow? {
+        rows.indices.contains(table.selectedRow) ? rows[table.selectedRow] : nil
+    }
+
+    private func session(of row: ConnectionRow?) -> SessionWindowController? {
+        guard let id = row?.session else { return nil }
+        return sessions().first { $0.id == id }
+    }
+
+    // MARK: Open sessions
+
+    /// A session began, ended, or changed its state or its display.
+    func sessionsChanged(selecting session: ConnectionRow.SessionID? = nil) {
+        show(selecting: session)
+        if window?.isVisible == true { moveToFreeDisplay() }
+    }
+
+    /// Brings the list up where no session covers it, if there is such a display.
+    func reveal() {
+        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
+        moveToFreeDisplay()
+        showWindow(nil)
+    }
+
+    private func moveToFreeDisplay() {
+        guard let window else { return }
+        let covered = sessions().compactMap(\.coveredFrame)
+        let displays = NSScreen.screens.map {
+            ListPlacement.Display(frame: $0.frame, usable: $0.visibleFrame, isCovered: covered.contains($0.frame))
+        }
+        let frame = ListPlacement.newFrame(list: window.frame, displays: displays, pointer: NSEvent.mouseLocation)
+        if let frame { window.setFrame(frame, display: true) }
+    }
+
+    @objc private func performChoice(_ sender: NSButton) {
+        switch sender {
+        case mainButton: perform(choices.main.action)
+        case changeButton: perform(choices.change.action)
+        default: perform(choices.end.action)
+        }
+    }
+
+    /// Not for a double click on a header or below the rows.
+    @objc private func openClickedRow() {
+        if table.clickedRow >= 0 { perform(choices.main.action) }
+    }
+
+    /// On the selected row, if that is still possible.
+    private func perform(_ action: SessionAction) {
+        let session = session(of: selection)
+        guard let selection, SessionChoices(session?.status).available.contains(action) else { return }
+        guard let session else { return onConnect(selection.connection) }
+        session.perform(action)
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        guard table.clickedRow >= 0 else { return }
+        // So that the row is known while the list changes under the menu.
+        table.selectRowIndexes([table.clickedRow], byExtendingSelection: false)
+        for action in choices.available {
+            let item = menu.addItem(withTitle: action.title, action: #selector(performMenuItem), keyEquivalent: "")
+            item.target = self
+            item.representedObject = action
+        }
+        guard store.canEdit, selection?.isSaved == true else { return }
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Edit…", action: #selector(editSelection), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Delete…", action: #selector(deleteConnection), keyEquivalent: "").target = self
+    }
+
+    @objc private func performMenuItem(_ sender: NSMenuItem) {
+        if let action = sender.representedObject as? SessionAction { perform(action) }
     }
 
     private func updateButtons() {
         addButton.isEnabled = store.canEdit
-        [editButton, deleteButton].forEach { $0.isEnabled = store.canEdit && selection != nil }
-        connectButton.isEnabled = selection != nil
+        [editButton, deleteButton].forEach { $0.isEnabled = store.canEdit && selection?.isSaved == true }
+        choices = SessionChoices(session(of: selection)?.status)
+        for (button, choice) in [(mainButton, choices.main), (changeButton, choices.change), (endButton, choices.end)] {
+            button.title = choice.action.title
+            button.isEnabled = selection != nil && choice.isEnabled
+        }
         reloadButton.isHidden = !store.isExternal
         reloadButton.isEnabled = !store.isFetching && !store.isSaving
         let reason = store.isExternal && store.configuration.overrideWriteCommand == nil
@@ -129,16 +244,12 @@ final class ConnectionListController: NSWindowController, NSWindowDelegate, NSTa
 
     // MARK: Actions
 
-    @objc private func connect() {
-        if let selection { onConnect(selection) }
-    }
-
     @objc func add() {
         openForm(for: nil)
     }
 
     @objc private func editSelection() {
-        if let selection { openForm(for: selection) }
+        if let selection, selection.isSaved { openForm(for: selection.connection) }
     }
 
     private func openForm(for old: Connection?) {
@@ -154,6 +265,7 @@ final class ConnectionListController: NSWindowController, NSWindowDelegate, NSTa
         if store.configuration.connections.contains(where: { $0.name == connection.name && $0.name != old?.name }) {
             return "There is already a connection named \"\(connection.name)\"."
         }
+        let session = session(of: rows.first { $0.isSaved && $0.connection.name == old?.name })
         let problem = await store.update { connections in
             if let index = connections.firstIndex(where: { $0.name == old?.name }) {
                 connections[index] = connection
@@ -161,15 +273,22 @@ final class ConnectionListController: NSWindowController, NSWindowDelegate, NSTa
                 connections.append(connection)
             }
         }
-        if problem == nil, let old { forgetPassword(of: old) }
-        return problem
+        guard problem == nil else { return problem }
+        if let old { forgetPassword(of: old) }
+        // With another address the connection is another computer, and the session
+        // gets a row of its own.
+        if let session, session.connection.keychainAccount == connection.keychainAccount { session.adopt(connection) }
+        show(renamedTo: connection.name)
+        return nil
     }
 
     @objc private func deleteConnection() {
-        guard let window, let selection else { return }
+        guard let window, window.attachedSheet == nil, let row = selection, row.isSaved else { return }
+        let selection = row.connection
         let alert = NSAlert()
         alert.messageText = "Delete \(selection.name)?"
         alert.informativeText = "Its password is removed as well."
+            + (row.session == nil ? "" : " The open session goes on.")
         alert.addButton(withTitle: "Delete").hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel")
         alert.beginSheetModal(for: window) { [weak self] response in
@@ -199,16 +318,19 @@ final class ConnectionListController: NSWindowController, NSWindowDelegate, NSTa
     // MARK: Table
 
     func numberOfRows(in tableView: NSTableView) -> Int {
-        connections.count
+        rows.count
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        let connection = connections[row]
+        let connection = rows[row].connection
         let user = connection.username.isEmpty ? "" : "\(connection.username)@"
-        let text = tableColumn?.identifier.rawValue == "name"
-            ? connection.name
-            : "\(connection.protocol.rawValue)://\(user)\(connection.address)"
+        let text = switch tableColumn?.identifier.rawValue {
+        case "name": connection.name
+        case "status": SessionStatus.label(session(of: rows[row])?.status)
+        default: "\(connection.protocol.rawValue)://\(user)\(connection.address)"
+        }
         let field = NSTextField(labelWithString: text)
+        field.toolTip = rows[row].isSaved ? text : "\(text) — open now, but not saved"
         field.lineBreakMode = .byTruncatingTail
         return field
     }
