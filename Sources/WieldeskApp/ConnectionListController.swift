@@ -327,7 +327,7 @@ final class ConnectionListController: NSWindowController, NSWindowDelegate, NSTa
         let text = switch tableColumn?.identifier.rawValue {
         case "name": connection.name
         case "status": SessionStatus.label(session(of: rows[row])?.status)
-        default: "\(connection.protocol.rawValue)://\(user)\(connection.address)"
+        default: "\(connection.protocol.rawValue)://\(user)\(connection.place)"
         }
         let field = NSTextField(labelWithString: text)
         field.toolTip = rows[row].isSaved ? text : "\(text) — open now, but not saved"

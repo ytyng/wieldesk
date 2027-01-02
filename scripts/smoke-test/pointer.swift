@@ -9,8 +9,11 @@
 //   pointer find PID TITLE       prints the display, x and y of a button or a
 //                                Dock icon that can be pressed
 //   pointer title PID TITLE      the same of a window's title bar
-import ApplicationServices
-import Foundation
+//   pointer frame PID TITLE      prints x y width height of a window
+//   pointer usable               prints the same of the first display without
+//                                the menu bar and the Dock
+//   pointer menu PID TITLE       chooses a menu item
+import AppKit
 
 var ids = [CGDirectDisplayID](repeating: 0, count: 8)
 var count: UInt32 = 0
@@ -44,18 +47,29 @@ func matches(_ found: String?, _ title: String, _ role: String) -> Bool {
     found == title || (role == "AXWindow" && found?.hasPrefix(title + " ") == true)
 }
 
-func find(_ title: String, _ roles: [String], in element: AXUIElement) -> CGPoint? {
+func search(_ title: String, _ roles: [String], _ element: AXUIElement) -> AXUIElement? {
     let role: String? = attribute(kAXRoleAttribute, of: element)
     if let role, roles.contains(role), matches(attribute(kAXTitleAttribute, of: element), title, role),
-       attribute(kAXEnabledAttribute, of: element) ?? true {
-        var frame = CGRect.zero
-        var value: CFTypeRef?
-        AXUIElementCopyAttributeValue(element, "AXFrame" as CFString, &value)
-        guard let value, AXValueGetValue(value as! AXValue, .cgRect, &frame) else { return nil }
-        return CGPoint(x: frame.midX, y: role == "AXWindow" ? frame.minY + 14 : frame.midY)
-    }
+       attribute(kAXEnabledAttribute, of: element) ?? true { return element }
     let children: [AXUIElement] = attribute(kAXChildrenAttribute, of: element) ?? []
-    return children.lazy.compactMap { find(title, roles, in: $0) }.first
+    return children.lazy.compactMap { search(title, roles, $0) }.first
+}
+
+func frame(of element: AXUIElement) -> CGRect? {
+    var frame = CGRect.zero
+    var value: CFTypeRef?
+    AXUIElementCopyAttributeValue(element, "AXFrame" as CFString, &value)
+    guard let value, AXValueGetValue(value as! AXValue, .cgRect, &frame) else { return nil }
+    return frame
+}
+
+func find(_ title: String, _ roles: [String], in root: AXUIElement) -> CGPoint? {
+    guard let element = search(title, roles, root), let frame = frame(of: element) else { return nil }
+    return CGPoint(x: frame.midX, y: roles == ["AXWindow"] ? frame.minY + 14 : frame.midY)
+}
+
+func show(_ frame: CGRect) {
+    print(Int(frame.minX), Int(frame.minY), Int(frame.width), Int(frame.height))
 }
 
 let arguments = CommandLine.arguments.dropFirst()
@@ -71,6 +85,24 @@ if arguments.first == "displays" {
         exit(1)
     }
     print(displays.firstIndex { $0.contains(point) } ?? -1, Int(point.x), Int(point.y))
+} else if arguments.first == "usable" {
+    let screen = NSScreen.screens[0]
+    var usable = screen.visibleFrame
+    usable.origin.y = screen.frame.maxY - usable.maxY
+    show(usable)
+} else if let command = arguments.first, ["frame", "menu"].contains(command) {
+    let words = Array(arguments)
+    let app = AXUIElementCreateApplication(pid_t(words[1])!)
+    guard let found = search(words[2], command == "menu" ? ["AXMenuItem"] : ["AXWindow"], app) else {
+        print("none")
+        exit(1)
+    }
+    if command == "menu" {
+        // No answer comes while the item has a dialog open.
+        AXUIElementPerformAction(found, kAXPressAction as CFString)
+    } else if let frame = frame(of: found) {
+        show(frame)
+    }
 } else if arguments.first == "front" {
     let app = AXUIElementCreateApplication(pid_t(Array(arguments)[1])!)
     exit(AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue) == .success ? 0 : 1)

@@ -6,6 +6,7 @@ let logger = Logger(subsystem: "com.ytyng.wieldesk", category: "app")
 @main
 enum Main {
     static func main() {
+        if let command = CommandLineTool() { exit(command.run()) }
         // AppKit calls main() on the main thread; assumeIsolated says so to the
         // compiler so that the main-actor delegate can be created here.
         MainActor.assumeIsolated {

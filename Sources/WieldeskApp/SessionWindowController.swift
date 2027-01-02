@@ -78,6 +78,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
     private var activeUntil = Date.distantPast
     private var timer: Timer?
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
+    private let startsMaximized: Bool
     private var hasFitted = false
     private var screenSize: CGSize?
     private var phase = SessionStatus.Phase.connecting { didSet { reportChange() } }
@@ -114,14 +115,15 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
     init(
         connection: Connection,
         releaseShortcut: KeyShortcut,
-        startsInFullScreen: Bool,
+        mode: WindowMode?,
         onChange: @escaping () -> Void,
         onClose: @escaping (SessionWindowController) -> Void
     ) {
         Self.lastID += 1
         id = Self.lastID
         self.onChange = onChange
-        fullScreen = FullScreenState(startsWithFirstScreen: startsInFullScreen)
+        fullScreen = FullScreenState(startsWithFirstScreen: mode == .fullScreen)
+        startsMaximized = mode == .maximized
         self.connection = connection
         self.releaseShortcut = releaseShortcut
         self.onClose = onClose
@@ -236,6 +238,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
 
     func start() {
         showWindow(nil)
+        if startsMaximized { maximize() }
         connect()
     }
 
@@ -324,11 +327,12 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
     private func ended(_ failure: RemoteSessionFailure?) {
         guard let failure else { return show(message: "Not connected to \(connection.name).") }
         logger.notice("session ended: \(String(describing: failure.kind), privacy: .public)")
-        show(message: failure.title(host: connection.host), advice: failure.advice)
+        let host = connection.ssh.map { "\(connection.host) via \($0.text)" } ?? connection.host
+        show(message: failure.title(host: host), advice: failure.advice)
         if failure.kind == .authentication {
             credential = nil
             mayUseStoredPassword = false
-            prompt(message: failure.title(host: connection.host))
+            prompt(message: failure.title(host: host))
         }
     }
 
@@ -767,6 +771,31 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
         window?.makeKeyAndOrderFront(nil)
     }
 
+    /// The same connection was asked for again, from outside of the list.
+    func show(as mode: WindowMode?) {
+        if mode == .fullScreen, phase == .connected, !hasSheet {
+            perform(.enterFullScreen)
+            return
+        }
+        perform(.showWindow)
+        switch mode {
+        case .fullScreen: fullScreen.startLater()
+        case .maximized: maximize()
+        case nil: break
+        }
+        // Somebody who opens it wants to be connected.
+        reconnect(nil)
+    }
+
+    /// As large as the local menu bar and Dock leave room for.
+    private func maximize() {
+        fullScreen.cancelStart()
+        hasFitted = true
+        leaveFullScreen()
+        guard !fullScreen.isOn, let window, let screen = window.screen ?? NSScreen.main else { return }
+        window.setFrame(screen.visibleFrame, display: true)
+    }
+
     func perform(_ action: SessionAction) {
         switch action {
         case .connect, .showWindow:
@@ -795,7 +824,7 @@ final class SessionWindowController: NSWindowController, NSWindowDelegate, Remot
 
     private func showTitle() {
         window?.title = connection.name
-        window?.subtitle = connection.address
+        window?.subtitle = connection.place
     }
 
     // MARK: Window

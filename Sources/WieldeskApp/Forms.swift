@@ -22,8 +22,8 @@ enum Forms {
         let alert = NSAlert()
         alert.messageText = message ?? "Sign in to \(connection.name)"
         alert.informativeText = needsUsername
-            ? "Enter the name and password of an account on \(connection.address)."
-            : "Enter the password for \(connection.address)."
+            ? "Enter the name and password of an account on \(connection.place)."
+            : "Enter the password for \(connection.place)."
         alert.addButton(withTitle: "Connect")
         alert.addButton(withTitle: "Cancel")
         let name = NSTextField(string: username)
@@ -46,11 +46,13 @@ enum Forms {
 
     /// - Parameters:
     ///   - keepsPassword: whether the password is stored with the connection.
+    ///   - sshText: what was typed, if it was not valid.
     ///   - submit: returns what is wrong, and the form opens again.
     static func edit(
         _ connection: Connection?,
         on window: NSWindow,
         keepsPassword: Bool,
+        sshText: String? = nil,
         problem: String? = nil,
         submit: @escaping (Connection) async -> String?
     ) {
@@ -74,16 +76,20 @@ enum Forms {
         port.placeholderString = String(current.defaultPort)
         let username = NSTextField(string: connection?.username ?? "")
         username.placeholderString = "Optional"
+        let ssh = NSTextField(string: sshText ?? connection?.ssh?.text ?? "")
+        ssh.placeholderString = "Optional, user@server"
+        ssh.toolTip = "Connects through this server with ssh. The host is then as seen from there."
         let password = NSSecureTextField(string: connection?.password ?? "")
         password.placeholderString = "Optional"
         alert.accessoryView = grid([
             [label("Name:"), name], [label("Protocol:"), kind], [label("Host:"), host],
-            [label("Port:"), port], [label("User name:"), username]
+            [label("Port:"), port], [label("User name:"), username], [label("SSH server:"), ssh]
         ] + (keepsPassword ? [[label("Password:"), password]] : []))
         alert.window.initialFirstResponder = host
         alert.beginSheetModal(for: window) { response in
             guard response == .alertFirstButtonReturn else { return }
             func trimmed(_ field: NSTextField) -> String { field.stringValue.trimmingCharacters(in: .whitespaces) }
+            let sshText = trimmed(ssh)
             let edited = Connection(
                 name: trimmed(name).isEmpty ? trimmed(host) : trimmed(name),
                 protocol: RemoteProtocol.allCases[kind.indexOfSelectedItem],
@@ -91,15 +97,17 @@ enum Forms {
                 // 0 is refused as a port below.
                 port: trimmed(port).isEmpty ? nil : Int(trimmed(port)) ?? 0,
                 username: trimmed(username),
+                ssh: SSHServer(sshText),
                 password: password.stringValue.isEmpty ? nil : password.stringValue
             )
             // By the time the task runs the alert has closed itself; the next one
             // has the same content.
             Task { @MainActor in
                 var problem = edited.problem
+                if problem == nil, !sshText.isEmpty, edited.ssh == nil { problem = SSHServer.problem }
                 if problem == nil { problem = await submit(edited) }
                 guard let problem else { return }
-                edit(edited, on: window, keepsPassword: keepsPassword, problem: problem, submit: submit)
+                edit(edited, on: window, keepsPassword: keepsPassword, sshText: sshText, problem: problem, submit: submit)
             }
         }
     }

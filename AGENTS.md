@@ -13,6 +13,14 @@ Native macOS remote desktop client (Swift, AppKit, SwiftPM).
 - `Sources/WieldeskApp`: windows, the event tap, the remote view. `Sessions.swift` is the only file that names a protocol's module.
 - `Vendor/royalvnc`: RoyalVNCKit with patches. Read `PATCHES.md` before changing it, and mark changes with `Wieldesk patch`.
 
+## Links, the command and SSH
+
+- Anyone can send a link (`OpenRequest(link:)`): it never carries a password, never changes where a saved connection goes, and asks before connecting to anything else. Do not add a way around the question; the command has its own way in, `CommandSocket`, which only this user can reach.
+- The executable is the command when it is started through a link to it (`CommandLineTool`). It must not become the app there: macOS would use the terminal's permissions.
+- `wieldesk connection …` is reserved for commands that change saved connections.
+- ssh runs without a shell, with its stream handed to the session and no local port. Every value in its arguments comes from a validated type.
+- The Keychain account contains the SSH server: the same address behind another server is another computer.
+
 ## Keys
 
 - `KeyCapture` is the only sender of key events. While the tap runs, the window's own key events are ignored; without the tap they are the fallback, through the same `KeyTracker`.
@@ -25,4 +33,4 @@ Native macOS remote desktop client (Swift, AppKit, SwiftPM).
 - `scripts/make-app.sh` builds `dist/Wieldesk.app`.
 - `swift test -c release -Xswiftc -enable-testing` runs the tests.
 - After changing a dependency: pin it exactly, update the lists in `scripts/generate-third-party-notices.sh` and `vendor-licenses/`, and run that script.
-- `scripts/smoke-test.sh` and `scripts/focus-test.sh` are for the test workflow. They start the app with a configuration file of their own, and change settings of the Mac.
+- `scripts/smoke-test.sh`, `scripts/focus-test.sh` and `scripts/command-test.sh` are for the test workflow only. They start the app with a configuration file of their own, and change settings of the Mac; the last one also writes `~/.ssh/config` and installs the command.

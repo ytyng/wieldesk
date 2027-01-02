@@ -60,6 +60,32 @@ final class ConnectionRowsTests: XCTestCase {
         XCTAssertEqual(rows([], [(7, connection("a", "one"))]), ["a 7*"])
     }
 
+    func testAnotherWayToTheSameAddressIsAnotherComputer() {
+        let direct = Connection(name: "a", host: "localhost")
+        let first = Connection(name: "a", host: "localhost", ssh: SSHServer("one"))
+        let second = Connection(name: "a", host: "localhost", ssh: SSHServer("two"))
+
+        XCTAssertEqual(rows([direct], [(1, first)]), ["a", "a 1*"])
+        XCTAssertEqual(rows([first], [(1, second)]), ["a", "a 1*"])
+        XCTAssertEqual(rows([first], [(1, first)]), ["a 1"])
+    }
+
+    func testFindsTheSessionThatWouldBeOpenedTwice() {
+        // Arrange
+        let saved = [connection("a", "one"), connection("b", "one", user: "me")]
+        let sessions = [(id: 1, connection: saved[1]), (id: 2, connection: connection("x", "x"))]
+        func session(_ connection: Connection) -> Int? {
+            ConnectionRow.session(for: connection, saved: saved, sessions: sessions)
+        }
+
+        // Assert
+        XCTAssertNil(session(saved[0]))
+        XCTAssertEqual(session(saved[1]), 1)
+        XCTAssertEqual(session(connection("whatever", "x")), 2)
+        XCTAssertNil(session(connection("x", "x", user: "other")))
+        XCTAssertNil(session(Connection(name: "x", host: "x", ssh: SSHServer("gate"))))
+    }
+
     func testTheSelectionFollowsTheSession() {
         // Arrange
         let a = connection("a", "one"), b = connection("b", "two")

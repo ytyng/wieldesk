@@ -36,6 +36,12 @@ public struct FullScreenState: Equatable, Sendable {
         startsWithFirstScreen && !isOn && hasScreen && !hasSheet
     }
 
+    /// Full screen is asked for while there is nothing to show, or a question is
+    /// open.
+    public mutating func startLater() {
+        if !isOn { startsWithFirstScreen = true }
+    }
+
     /// - Returns: whether the window may cover the display now.
     public mutating func enter(hasSheet: Bool) -> Bool {
         guard !isOn, !hasSheet else { return false }

@@ -18,9 +18,7 @@ start() { # arguments...
   # Windows open on the display that was used last.
   "$OUT/pointer" click $((main_x + 100)) $((main_y + main_height - 150))
   sleep 1
-  dist/Wieldesk.app/Contents/MacOS/wieldesk "$@" 2>> "$OUT/focus.log" &
-  app=$!
-  started+=("$app")
+  start_app "$OUT/focus.log" "$@"
   sleep 4
 }
 
@@ -65,7 +63,7 @@ expect_other_app_has_the_keys() { # name options
 }
 
 # --- A normal window
-start --connect "fake server"
+start "fake server"
 click_title "fake server"
 expect "window, after a click on the title bar" "$(capture_state)" released
 remote=$(remote_keys)
@@ -109,7 +107,7 @@ expect "window, after the release shortcut" "$(capture_state)" released
 stop
 
 # --- Full screen
-start --connect "fake server" --full-screen
+start "fake server" --full-screen
 click_screen
 expect "full screen" "$(capture_state)" captured
 expect "full screen, covers the display" "$(covers_display)" true
@@ -139,7 +137,7 @@ python3 scripts/fake-server.py 5997 > "$OUT/ending.log" &
 ending=$!
 started+=("$ending")
 sleep 1
-start --connect localhost:5997 --full-screen
+start localhost:5997 --full-screen
 click_screen
 click_other_app
 kill "$ending"

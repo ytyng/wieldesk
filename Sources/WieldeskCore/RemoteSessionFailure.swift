@@ -12,6 +12,8 @@ public struct RemoteSessionFailure: Error, Equatable, Sendable {
         case timedOut
         case closed
         case unsupported
+        /// The detail is what `ssh` said.
+        case tunnel
     }
 
     public let kind: Kind
@@ -46,6 +48,7 @@ public struct RemoteSessionFailure: Error, Equatable, Sendable {
         case .timedOut: "\(host) did not answer."
         case .closed: "The connection to \(host) was lost."
         case .unsupported: "\(host) cannot be used."
+        case .tunnel: "The SSH tunnel to \(host) failed."
         }
     }
 
@@ -66,6 +69,13 @@ public struct RemoteSessionFailure: Error, Equatable, Sendable {
             "The computer may be asleep or turned off, or a firewall may be blocking the port."
         case .closed, .unsupported:
             detail
+        case .tunnel:
+            """
+            \(detail)
+
+            Wieldesk cannot answer questions of ssh, such as for a passphrase or a new host key. Make sure that the \
+            same connection works in Terminal without one.
+            """
         }
     }
 }
