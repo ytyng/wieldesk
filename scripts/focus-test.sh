@@ -15,6 +15,9 @@ read -r other_x other_y _ other_height < <(tail -n 1 "$OUT/displays.txt")
 started+=($!)
 
 start() { # arguments...
+  # Windows open on the display that was used last.
+  "$OUT/pointer" click $((main_x + 100)) $((main_y + main_height - 150))
+  sleep 1
   dist/Wieldesk.app/Contents/MacOS/wieldesk "$@" 2>> "$OUT/focus.log" &
   app=$!
   started+=("$app")
@@ -109,6 +112,7 @@ stop
 start --connect "fake server" --full-screen
 click_screen
 expect "full screen" "$(capture_state)" captured
+expect "full screen, covers the display" "$(covers_display)" true
 for round in 1 2 3; do
   click_other_app
   expect_other_app_has_the_keys "full screen, another app, round $round" 10

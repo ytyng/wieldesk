@@ -39,9 +39,14 @@ func attribute<Value>(_ name: String, of element: AXUIElement) -> Value? {
     return value as? Value
 }
 
+/// The title of a window has its subtitle behind it here.
+func matches(_ found: String?, _ title: String, _ role: String) -> Bool {
+    found == title || (role == "AXWindow" && found?.hasPrefix(title + " ") == true)
+}
+
 func find(_ title: String, _ roles: [String], in element: AXUIElement) -> CGPoint? {
     let role: String? = attribute(kAXRoleAttribute, of: element)
-    if let role, roles.contains(role), attribute(kAXTitleAttribute, of: element) == title,
+    if let role, roles.contains(role), matches(attribute(kAXTitleAttribute, of: element), title, role),
        attribute(kAXEnabledAttribute, of: element) ?? true {
         var frame = CGRect.zero
         var value: CFTypeRef?
