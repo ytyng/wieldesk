@@ -28,8 +28,7 @@ final class KeyMapTests: XCTestCase {
         for name in KeyMap.targetNames {
             let entry = try? KeyMap.Entry(from: "tab", to: name)
             XCTAssertEqual(entry?.to, name)
-            guard name != "fn", let key = entry?.target.remoteKeys().last else { continue }
-            XCTAssertNotNil(KeySymbols.symbol(for: key), name)
+            XCTAssertNotNil(entry.flatMap { KeySymbols.symbol(for: $0.target.remoteKeys().last!) }, name)
         }
     }
 

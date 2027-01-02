@@ -7,7 +7,8 @@
 //   pointer right-click X Y
 //   pointer front PID            switches to an app, as Cmd+Tab does
 //   pointer find PID TITLE       prints the display, x and y of a button or a
-//                                Dock icon that can be pressed
+//                                Dock icon that can be pressed; where a sheet
+//                                is open, of the one in the topmost sheet
 //   pointer title PID TITLE      the same of a window's title bar
 //   pointer frame PID TITLE      prints x y width height of a window
 //   pointer usable               prints the same of the first display without
@@ -68,6 +69,18 @@ func find(_ title: String, _ roles: [String], in root: AXUIElement) -> CGPoint? 
     return CGPoint(x: frame.midX, y: roles == ["AXWindow"] ? frame.minY + 14 : frame.midY)
 }
 
+/// The sheet that lies on top of the others: each one is a child of the one below.
+func topmostSheet(in root: AXUIElement) -> AXUIElement? {
+    let children: [AXUIElement] = attribute(kAXChildrenAttribute, of: root) ?? []
+    for child in children {
+        let role: String? = attribute(kAXRoleAttribute, of: child)
+        guard role == "AXWindow" || role == "AXSheet" else { continue }
+        if let sheet = topmostSheet(in: child) { return sheet }
+        if role == "AXSheet" { return child }
+    }
+    return nil
+}
+
 func show(_ frame: CGRect) {
     print(Int(frame.minX), Int(frame.minY), Int(frame.width), Int(frame.height))
 }
@@ -80,7 +93,9 @@ if arguments.first == "displays" {
 } else if let command = arguments.first, ["find", "title"].contains(command) {
     let words = Array(arguments)
     let roles = command == "title" ? ["AXWindow"] : ["AXButton", "AXDockItem"]
-    guard let point = find(words[2], roles, in: AXUIElementCreateApplication(pid_t(words[1])!)) else {
+    let app = AXUIElementCreateApplication(pid_t(words[1])!)
+    let root = command == "title" ? app : topmostSheet(in: app) ?? app
+    guard let point = find(words[2], roles, in: root) else {
         print("none")
         exit(1)
     }

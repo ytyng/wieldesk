@@ -219,15 +219,25 @@ eventually "keys after the release shortcut" released capture_state
 press_button "Keys…"
 screencapture -x "$OUT/keys-sheet.png"
 press_button "Add…"
+# Control-E by pressing it, "end" by typing it
+press_button "Press Key"
+press 59 14
+press 48
+press 14
+press 45
+press 2
+sleep 1
 screencapture -x "$OUT/keys-entry.png"
-press 53
+press_button OK
+press_button Save
 sleep 1
-press 53
-sleep 1
+expect "show after the sheet" "$(keys show "fake server")" 0
+expect "the entry of the sheet" "$(tail -n 1 "$OUT/command.txt")" "control+e=end"
 expect "remove" "$(keys remove "fake server" control+a)" 0
 expect "clear" "$(keys clear "fake server")" 0
 expect "the stored map after that" "$(grep -c "keys" "$OUT/connections.yaml" || true)" 0
-click_remote_screen
+# The list is in front of the session now.
+"$COMMAND" "fake server"
 sleep 1
 click_remote_screen
 eventually "keys" captured capture_state

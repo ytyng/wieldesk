@@ -82,8 +82,8 @@ public enum CommandSocket {
         let server = socket(AF_UNIX, SOCK_STREAM, 0)
         defer { close(server) }
         // Longer than the app takes to give up waiting for itself. A change of a
-        // connection runs up to three commands, each for a minute at most.
-        prepare(server, timeout: command.isSlow ? 240 : 10)
+        // connection runs up to four commands, each for a minute at most.
+        prepare(server, timeout: command.isSlow ? 300 : 10)
         guard try withAddress(path(in: folder), { connect(server, $0, $1) }) == 0 else {
             guard [ENOENT, ECONNREFUSED].contains(errno) else { throw error() }
             return nil

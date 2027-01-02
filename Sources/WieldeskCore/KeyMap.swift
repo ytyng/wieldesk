@@ -53,7 +53,7 @@ public struct KeyMap: Equatable, Sendable {
                 key = .modifier(Modifier(family: found.family, keyCode: found.keyCode))
             } else if let found = KeyNames.characters.first(where: { $0.name == name || String($0.character) == name }) {
                 key = .character(name: found.name, found.character, keyCode: found.keyCode)
-            } else if let found = (KeyNames.positions + (isRemote ? KeyNames.remoteOnly : [])).first(where: { $0.name == name }) {
+            } else if let found = KeyNames.positions(isRemote: isRemote).first(where: { $0.name == name }) {
                 key = .position(name: found.name, keyCode: found.keyCode)
             } else if KeyNames.remoteOnly.contains(where: { $0.name == name }) {
                 throw Problem(reason: "\"\(name)\" is not a key of a Mac. It can only be on the remote side.")
@@ -168,8 +168,7 @@ public struct KeyMap: Equatable, Sendable {
     private static func names(isRemote: Bool) -> [String] {
         let modifiers = KeyNames.modifiers.map { isRemote ? $0.remoteName : $0.name }
         return ["", "left_", "right_"].flatMap { side in modifiers.map { side + $0 } }
-            + (isRemote ? KeyNames.remoteOnly.map(\.name) : [])
-            + KeyNames.positions.map(\.name) + KeyNames.characters.map(\.name)
+            + KeyNames.positions(isRemote: isRemote).map(\.name) + KeyNames.characters.map(\.name)
     }
 
     // MARK: Looking up

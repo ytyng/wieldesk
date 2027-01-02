@@ -367,7 +367,7 @@ final class KeyTranslatorTests: XCTestCase {
         point(.scroll(x: 0, y: 1))
         release("option")
 
-        expect("+left_control click scroll -left_control +left_windows scroll -left_windows")
+        expect("+left_control click scroll -left_control +left_windows scroll +left_control -left_control -left_windows")
     }
 
     func testAModifierDuringADragIsSentAtOnce() {
@@ -395,6 +395,58 @@ final class KeyTranslatorTests: XCTestCase {
         release("command")
 
         expect("-left_control")
+    }
+
+    func testWindowsIsNeverAloneAfterAClick() {
+        useWindows("control+a=home")
+
+        press("control")
+        point(.down(.left))
+        point(.up(.left))
+        tap("a")
+        release("control")
+        expect("+left_windows click +left_control -left_control -left_windows +home -home")
+        point(.down(.left))
+        press("control")
+        tap("a")
+        point(.up(.left))
+        release("control")
+
+        expect("click +left_windows +left_control -left_control -left_windows +home -home")
+        expectNothingHeld()
+    }
+
+    func testAModifierPressedWhileAKeyRepeatsCounts() {
+        useWindows("control+a=home")
+
+        press("right")
+        press("shift")
+        press("right")
+        release("right")
+        release("shift")
+        expect("+right +left_shift +right -right -left_shift")
+        press("control")
+        press("a")
+        release("control")
+        press("control")
+        press("a")
+        release("a")
+        release("control")
+
+        expect("+home +home -home")
+    }
+
+    func testBothCommandKeysHoldTheListOfWindows() {
+        useWindows()
+
+        press("left_command")
+        press("right_command")
+        tap("tab")
+        release("left_command")
+        expect("+left_alt +tab -tab")
+        release("right_command")
+
+        expect("-left_alt")
     }
 
     // MARK: Leaving

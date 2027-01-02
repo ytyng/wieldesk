@@ -57,6 +57,11 @@ enum KeyNames {
         ("mission_control", 160), ("launchpad", 131)
     ]
 
+    /// No protocol has a symbol for fn.
+    static func positions(isRemote: Bool) -> [(name: String, keyCode: UInt16)] {
+        isRemote ? remoteOnly + positions.filter { $0.name != "fn" } : positions
+    }
+
     /// Keys known by what they type, wherever the layout has them. The position
     /// is that of a US keyboard.
     static let characters: [(name: String, character: Character, keyCode: UInt16)] = [

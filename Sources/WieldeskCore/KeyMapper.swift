@@ -4,6 +4,8 @@
 /// the Alt key goes down and up with nothing in between. So a modifier is held
 /// back until a key or a click needs it, and one that served a combination is
 /// not sent at all. Pressed and released alone it is a tap, sent on release.
+/// Where one was sent for a click, or too early, a tap of Control goes before
+/// its up, so that it does not look alone.
 struct KeyMapper {
     private enum ModifierState {
         /// Went down, and nothing else happened since.
@@ -31,11 +33,14 @@ struct KeyMapper {
     /// in it once, and goes up with the last of them.
     private var down: [RemoteKey] = []
     private var buttonCount = 0
+    /// The Windows and Alt keys in `down` that no other key followed yet.
+    private var lonely: [RemoteKey] = []
 
     private static let tab: UInt16 = 48
     /// Escape and the arrows, which work within the list of windows.
     private static let switcherKeys: Set<UInt16> = [53, 123, 124, 125, 126]
     private static let harmlessAlone: Set<UInt16> = [59, 62, 56, 60]
+    private static let opensMenuAlone: Set<UInt16> = [55, 54, 58, 61]
 
     init(_ map: KeyMap) {
         self.map = map
@@ -50,7 +55,8 @@ struct KeyMapper {
         case (false, true): return keyDown(event.key)
         case (false, false):
             held.removeAll { $0.keyCode == keyCode }
-            return update()
+            // A key may stand for Alt alone.
+            return update(isTap: true)
         }
     }
 
@@ -100,13 +106,22 @@ struct KeyMapper {
             events = update()
         }
         modifiers.remove(at: index)
-        if switcher?.owners.contains(keyCode) == true { switcher = nil }
-        return events + update()
+        switcher?.owners.remove(keyCode)
+        if switcher?.owners.isEmpty == true { switcher = nil }
+        return events + update(isTap: !events.isEmpty)
     }
 
     private mutating func keyDown(_ key: RemoteKey) -> [RemoteKeyEvent] {
         if let sent = held.first(where: { $0.keyCode == key.keyCode })?.keys.last {
-            return [RemoteKeyEvent(key: sent, isDown: true)]
+            // A modifier pressed meanwhile counts for the repeats, but not as a
+            // part of the combination that the key already stands for.
+            let used = map.combination(key, held: modifiers.map(\.keyCode))?.modifiers ?? []
+            for index in modifiers.indices where modifiers[index].state == .fresh {
+                modifiers[index].state = used.contains(modifiers[index].keyCode) ? .silent : .sent
+            }
+            let events = update()
+            lonely = []
+            return events + [RemoteKeyEvent(key: sent, isDown: true)]
         }
         var keys: [RemoteKey]
         if let (target, used) = map.combination(key, held: modifiers.map(\.keyCode)) {
@@ -143,14 +158,31 @@ struct KeyMapper {
     }
 
     /// Brings `down` in line with what is held: first the ups, then the downs.
-    private mutating func update() -> [RemoteKeyEvent] {
+    /// - Parameter isTap: whether a Windows or Alt key may go up alone, because
+    ///   the user pressed it so.
+    private mutating func update(isTap: Bool = false) -> [RemoteKeyEvent] {
         let wanted = modifiers.filter { $0.state == .sent }.flatMap(\.keys) + (switcher?.keys ?? []) + held.flatMap(\.keys)
         let ups = down.reversed().filter { !wanted.contains($0) }
         down.removeAll { !wanted.contains($0) }
         var downs: [RemoteKey] = []
         for key in wanted where !down.contains(key) && !downs.contains(key) { downs.append(key) }
+        var events: [RemoteKeyEvent] = []
+        for key in ups {
+            if !isTap, lonely.contains(key) {
+                // Control, by the side that is not held.
+                let control = RemoteKey(keyCode: down.contains(RemoteKey(keyCode: 59)) ? 62 : 59)
+                events += [RemoteKeyEvent(key: control, isDown: true), RemoteKeyEvent(key: control, isDown: false)]
+                lonely = []
+            }
+            events.append(RemoteKeyEvent(key: key, isDown: false))
+            lonely.removeAll { $0 == key }
+        }
+        for key in downs {
+            events.append(RemoteKeyEvent(key: key, isDown: true))
+            lonely = Self.opensMenuAlone.contains(key.keyCode) ? [key] : []
+        }
         down += downs
-        return ups.map { RemoteKeyEvent(key: $0, isDown: false) } + downs.map { RemoteKeyEvent(key: $0, isDown: true) }
+        return events
     }
 }
 
