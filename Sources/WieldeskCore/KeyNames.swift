@@ -75,6 +75,12 @@ enum KeyNames {
         ("slash", "/", 44), ("grave", "`", 50)
     ]
 
+    /// What one of `characters` types with Shift on a US keyboard.
+    static func shifted(_ character: Character) -> String {
+        let symbols = zip("0123456789-=[]\\;',./`", ")!@#$%^&*(_+{}|:\"<>?~")
+        return symbols.first { $0.0 == character }.map { String($0.1) } ?? character.uppercased()
+    }
+
     private static let aliases = [
         "esc": "escape", "enter": "return", "backspace": "delete",
         "japanese_eisuu": "eisu", "japanese_kana": "kana", "globe": "fn"

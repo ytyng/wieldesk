@@ -479,6 +479,25 @@ final class KeyTranslatorTests: XCTestCase {
         expect("+left_control +a -a -left_control")
     }
 
+    func testTargetsAndOtherKeysThatHoldShiftCountToo() {
+        // Arrange
+        use(KeyMap(["f5=shift+1", "f6=shift", "f7=slash"].map { try! KeyMap.Entry($0) }))
+
+        // Act
+        for key in ["f5", "f6", "a", "f7"] { press(key) }
+        for key in ["f7", "a", "f6", "f5"] { release(key) }
+
+        // Assert
+        expect("+left_shift +! +left_shift +A +? -? -A -! -left_shift")
+
+        // Act
+        press("f5")
+        release("f5")
+
+        // Assert
+        expect("+left_shift +! -! -left_shift")
+    }
+
     func testBothCommandKeysHoldTheListOfWindows() {
         useWindows()
 

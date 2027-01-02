@@ -82,7 +82,8 @@ public struct KeyMap: Equatable, Sendable {
             let last = switch key {
             case .modifier(let modifier): code(modifier, prefersRight)
             case .position(_, let keyCode): RemoteKey(keyCode: keyCode)
-            case .character(_, let character, let keyCode): RemoteKey(keyCode: keyCode, text: String(character))
+            case .character(_, let character, let keyCode):
+                RemoteKey(keyCode: keyCode, text: String(character), shiftedText: KeyNames.shifted(character))
             }
             return modifiers.map { code($0, false) } + [last]
         }

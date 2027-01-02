@@ -93,7 +93,7 @@ struct KeyMapper {
         guard !modifiers.contains(where: { $0.keyCode == key.keyCode }) else { return [] }
         let isRight = KeyNames.modifiers.contains { $0.right == key.keyCode }
         let keys = map.target(of: key)?.remoteKeys(prefersRight: isRight) ?? [key]
-        modifiers.append(HeldModifier(keyCode: key.keyCode, keys: keys))
+        modifiers.append(HeldModifier(keyCode: key.keyCode, keys: typed(keys)))
         // In the middle of a drag it changes what the drag does.
         if buttonCount > 0, switcher == nil { sendModifiers() }
         return update()
@@ -128,7 +128,7 @@ struct KeyMapper {
         if let (target, used) = map.combination(key, held: modifiers.map(\.keyCode)) {
             usedUp = used
             sendModifiers(except: used)
-            keys = withShift(target.remoteKeys())
+            keys = target.remoteKeys()
             let isSwitcher = keys.count > 1 && keys.last?.keyCode == Self.tab
             switcher = isSwitcher ? (Array(keys.dropLast()), used) : nil
         } else {
@@ -136,9 +136,9 @@ struct KeyMapper {
                 switcher = nil
                 sendModifiers()
             }
-            keys = map.target(of: key).map { withShift($0.remoteKeys()) }
-                ?? [RemoteKey(keyCode: key.keyCode, text: text(of: key))]
+            keys = map.target(of: key)?.remoteKeys() ?? [key]
         }
+        keys = typed(keys)
         let isDownAlready = keys.last.map(down.contains) ?? false
         held.append((key.keyCode, keys, usedUp))
         return update() + (isDownAlready ? [RemoteKeyEvent(key: keys.last!, isDown: true)] : [])
@@ -150,28 +150,26 @@ struct KeyMapper {
         }
     }
 
-    private func hasShift(with keys: [RemoteKey] = []) -> Bool {
-        let pressed = modifiers.filter { $0.state == .sent }.flatMap(\.keys) + keys
-        return pressed.contains { [56, 60].contains($0.keyCode) }
+    /// The keys with what the last one types. That follows the Shift which the
+    /// remote computer has, and a map can make that another one than this Mac's:
+    /// servers press and release Shift by themselves if a character does not fit it.
+    private func typed(_ keys: [RemoteKey]) -> [RemoteKey] {
+        guard let last = keys.last else { return [] }
+        let hasShift = (wanted + keys).contains { [56, 60].contains($0.keyCode) }
+        let text = (hasShift ? last.shiftedText : last.plainText) ?? last.text
+        return keys.dropLast() + [RemoteKey(keyCode: last.keyCode, text: text)]
     }
 
-    /// What a key without an entry types with the Shift that the remote computer
-    /// has, which a map can make another one than that of this Mac.
-    private func text(of key: RemoteKey) -> String? {
-        (hasShift() ? key.shiftedText : key.plainText) ?? key.text
-    }
-
-    /// Servers press and release Shift by themselves if a letter does not fit it.
-    private func withShift(_ keys: [RemoteKey]) -> [RemoteKey] {
-        guard let last = keys.last, let text = last.text, hasShift(with: keys) else { return keys }
-        return keys.dropLast() + [RemoteKey(keyCode: last.keyCode, text: text.uppercased())]
+    /// What the remote computer should have down.
+    private var wanted: [RemoteKey] {
+        modifiers.filter { $0.state == .sent }.flatMap(\.keys) + (switcher?.keys ?? []) + held.flatMap(\.keys)
     }
 
     /// Brings `down` in line with what is held: first the ups, then the downs.
     /// - Parameter isTap: whether a Windows or Alt key may go up alone, because
     ///   the user pressed it so.
     private mutating func update(isTap: Bool = false) -> [RemoteKeyEvent] {
-        let wanted = modifiers.filter { $0.state == .sent }.flatMap(\.keys) + (switcher?.keys ?? []) + held.flatMap(\.keys)
+        let wanted = wanted
         let ups = down.reversed().filter { !wanted.contains($0) }
         down.removeAll { !wanted.contains($0) }
         var downs: [RemoteKey] = []
