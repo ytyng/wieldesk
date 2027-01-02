@@ -94,21 +94,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func listenForCommands() {
         do {
-            let isListening = try CommandSocket.listen { [weak self] request in
+            let isListening = try CommandSocket.listen { [weak self] command in
                 // The tool waits for the answer, but the app may be busy.
                 let answer = Answer()
                 let isAnswered = DispatchSemaphore(value: 0)
                 DispatchQueue.main.async {
                     guard answer.claim() else { return }
-                    MainActor.assumeIsolated { answer.problem = self?.take(request) }
-                    isAnswered.signal()
+                    Task { @MainActor [weak self] in
+                        answer.value = await self?.take(command) ?? AppAnswer()
+                        isAnswered.signal()
+                    }
                 }
                 if isAnswered.wait(timeout: .now() + 5) == .timedOut {
                     // What was reported as not done must not happen later.
-                    if answer.claim() { return "Wieldesk is busy. Try again." }
+                    if answer.claim() { return AppAnswer(problem: "Wieldesk is busy. Try again.") }
                     isAnswered.wait()
                 }
-                return answer.problem
+                return answer.value
             }
             if !isListening { logger.notice("another copy of Wieldesk takes the commands") }
         } catch {
@@ -118,7 +120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Written before the semaphore is signalled, and read after it.
     private final class Answer: @unchecked Sendable {
-        var problem: String?
+        var value = AppAnswer()
         private let lock = NSLock()
         private var isClaimed = false
 
@@ -131,10 +133,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func take(_ request: OpenRequest) -> String? {
-        let problem = open(request, isLink: false)
-        if problem == nil { quietUntil = Date(timeIntervalSinceNow: 3) }
-        return problem
+    private func take(_ command: AppCommand) async -> AppAnswer {
+        switch command {
+        case .open(let request):
+            let problem = open(request, isLink: false)
+            if problem == nil { quietUntil = Date(timeIntervalSinceNow: 3) }
+            return AppAnswer(problem: problem)
+        case .keyMap(let request):
+            return await take(request)
+        }
+    }
+
+    private func take(_ request: KeyMapRequest) async -> AppAnswer {
+        store.reload()
+        await withCheckedContinuation { continuation in store.whenLoaded { continuation.resume() } }
+        if store.problem != nil {
+            return AppAnswer(problem: "The saved connections cannot be read. The connection list says why.")
+        }
+        guard let connection = store.configuration.connections.first(where: { $0.name == request.connection }) else {
+            return AppAnswer(problem: "There is no saved connection \"\(request.connection)\".")
+        }
+        guard request.changesMap else {
+            return AppAnswer(output: connection.keyMap.entries.map(\.text).joined(separator: "\n"))
+        }
+        return AppAnswer(problem: await store.updateKeyMap(of: request.connection, request.applied))
     }
 
     /// - Returns: what is wrong, as far as it is known at once.

@@ -17,13 +17,14 @@ Native macOS remote desktop client (Swift, AppKit, SwiftPM).
 
 - Anyone can send a link (`OpenRequest(link:)`): it never carries a password, never changes where a saved connection goes, and asks before connecting to anything else. Do not add a way around the question; the command has its own way in, `CommandSocket`, which only this user can reach.
 - The executable is the command when it is started through a link to it (`CommandLineTool`). It must not become the app there: macOS would use the terminal's permissions.
-- `wieldesk connection …` is reserved for commands that change saved connections.
+- `wieldesk connection …` changes saved connections. Links must never be able to: they only make an `OpenRequest`.
 - ssh runs without a shell, with its stream handed to the session and no local port. Every value in its arguments comes from a validated type.
 - The Keychain account contains the SSH server: the same address behind another server is another computer.
 
 ## Keys
 
 - `KeyCapture` is the only sender of key events. While the tap runs, the window's own key events are ignored; without the tap they are the fallback, through the same `KeyTracker`.
+- `KeyTranslator` is `KeyTracker` (the keys as they are here, and the release shortcut) followed by `KeyMapper` (the connection's `KeyMap`). Without a map every event stays exactly as the tracker made it. Pointer events go through `KeyCapture` too, because held-back modifiers have to leave before a click.
 - The tap callback runs on its own thread. Nothing in it may wait for the main thread: macOS turns off a slow tap.
 - Every path that ends the capture must release the held keys on the remote computer.
 - The app never logs keys, clipboard text or credentials. Only `scripts/fake-server.py` prints the keys it gets: that is its purpose.

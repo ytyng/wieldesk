@@ -1,0 +1,194 @@
+/// Turns the keys of this Mac into those of a `KeyMap`.
+///
+/// Windows opens the Start menu, or a window's menu bar, when the Windows or
+/// the Alt key goes down and up with nothing in between. So a modifier is held
+/// back until a key or a click needs it, and one that served a combination is
+/// not sent at all. Pressed and released alone it is a tap, sent on release.
+struct KeyMapper {
+    private enum ModifierState {
+        /// Went down, and nothing else happened since.
+        case fresh
+        /// Used for a combination that stands for something else.
+        case silent
+        /// The remote computer has it down.
+        case sent
+    }
+
+    private struct HeldModifier {
+        let keyCode: UInt16
+        let keys: [RemoteKey]
+        var state = ModifierState.fresh
+    }
+
+    private let map: KeyMap
+    private var modifiers: [HeldModifier] = []
+    /// The other held keys, with what each was sent as.
+    private var held: [(keyCode: UInt16, keys: [RemoteKey])] = []
+    /// Modifiers that stay down after a combination with Tab, as long as its own
+    /// are held: the list of windows closes when Alt goes up.
+    private var switcher: (keys: [RemoteKey], owners: Set<UInt16>)?
+    /// What the remote computer has down. A key that two held ones stand for is
+    /// in it once, and goes up with the last of them.
+    private var down: [RemoteKey] = []
+    private var buttonCount = 0
+
+    private static let tab: UInt16 = 48
+    /// Escape and the arrows, which work within the list of windows.
+    private static let switcherKeys: Set<UInt16> = [53, 123, 124, 125, 126]
+    private static let harmlessAlone: Set<UInt16> = [59, 62, 56, 60]
+
+    init(_ map: KeyMap) {
+        self.map = map
+    }
+
+    mutating func handle(_ event: RemoteKeyEvent) -> [RemoteKeyEvent] {
+        let keyCode = event.key.keyCode
+        let isModifier = keyCode != ModifierKey.capsLockKeyCode && ModifierKey.with(keyCode: keyCode) != nil
+        switch (isModifier, event.isDown) {
+        case (true, true): return modifierDown(event.key)
+        case (true, false): return modifierUp(keyCode)
+        case (false, true): return keyDown(event.key)
+        case (false, false):
+            held.removeAll { $0.keyCode == keyCode }
+            return update()
+        }
+    }
+
+    /// - Returns: what has to be sent before the pointer event.
+    mutating func handle(_ action: RemotePointerEvent.Action) -> [RemoteKeyEvent] {
+        switch action {
+        case .up:
+            buttonCount = max(0, buttonCount - 1)
+            return []
+        case .move:
+            // For links that react to the pointer with Control. Not with other
+            // modifiers held: Control and Shift together may change the layout.
+            guard modifiers.count == 1, modifiers[0].state == .fresh,
+                  modifiers[0].keys.allSatisfy({ Self.harmlessAlone.contains($0.keyCode) }) else { return [] }
+        case .down: buttonCount += 1
+        case .scroll: break
+        }
+        // In the list of windows the pointer may choose one.
+        if switcher == nil { sendModifiers() }
+        return update()
+    }
+
+    /// The ups of everything the remote computer has down. What is still held
+    /// here counts as not pressed.
+    mutating func releaseAll() -> [RemoteKeyEvent] {
+        modifiers = []
+        held = []
+        switcher = nil
+        return update()
+    }
+
+    private mutating func modifierDown(_ key: RemoteKey) -> [RemoteKeyEvent] {
+        guard !modifiers.contains(where: { $0.keyCode == key.keyCode }) else { return [] }
+        let isRight = KeyNames.modifiers.contains { $0.right == key.keyCode }
+        let keys = map.target(of: key)?.remoteKeys(prefersRight: isRight) ?? [key]
+        modifiers.append(HeldModifier(keyCode: key.keyCode, keys: keys))
+        // In the middle of a drag it changes what the drag does.
+        if buttonCount > 0, switcher == nil { sendModifiers() }
+        return update()
+    }
+
+    private mutating func modifierUp(_ keyCode: UInt16) -> [RemoteKeyEvent] {
+        guard let index = modifiers.firstIndex(where: { $0.keyCode == keyCode }) else { return [] }
+        var events: [RemoteKeyEvent] = []
+        if modifiers[index].state == .fresh, switcher == nil {
+            for index in modifiers.indices where modifiers[index].state == .fresh { modifiers[index].state = .sent }
+            events = update()
+        }
+        modifiers.remove(at: index)
+        if switcher?.owners.contains(keyCode) == true { switcher = nil }
+        return events + update()
+    }
+
+    private mutating func keyDown(_ key: RemoteKey) -> [RemoteKeyEvent] {
+        if let sent = held.first(where: { $0.keyCode == key.keyCode })?.keys.last {
+            return [RemoteKeyEvent(key: sent, isDown: true)]
+        }
+        var keys: [RemoteKey]
+        if let (target, used) = map.combination(key, held: modifiers.map(\.keyCode)) {
+            sendModifiers(except: used)
+            keys = withShift(target.remoteKeys())
+            let isSwitcher = keys.count > 1 && keys.last?.keyCode == Self.tab
+            switcher = isSwitcher ? (Array(keys.dropLast()), used) : nil
+        } else {
+            if switcher == nil || !Self.switcherKeys.contains(key.keyCode) {
+                switcher = nil
+                sendModifiers()
+            }
+            keys = map.target(of: key).map { withShift($0.remoteKeys()) }
+                ?? [RemoteKey(keyCode: key.keyCode, text: key.text)]
+        }
+        let isDownAlready = keys.last.map(down.contains) ?? false
+        held.append((key.keyCode, keys))
+        return update() + (isDownAlready ? [RemoteKeyEvent(key: keys.last!, isDown: true)] : [])
+    }
+
+    private mutating func sendModifiers(except silent: Set<UInt16> = []) {
+        for index in modifiers.indices {
+            modifiers[index].state = silent.contains(modifiers[index].keyCode) ? .silent : .sent
+        }
+    }
+
+    /// Servers press and release Shift by themselves if a letter does not fit it.
+    private func withShift(_ keys: [RemoteKey]) -> [RemoteKey] {
+        let pressed = modifiers.filter { $0.state == .sent }.flatMap(\.keys) + keys
+        guard let last = keys.last, let text = last.text, pressed.contains(where: { [56, 60].contains($0.keyCode) }) else {
+            return keys
+        }
+        return keys.dropLast() + [RemoteKey(keyCode: last.keyCode, text: text.uppercased())]
+    }
+
+    /// Brings `down` in line with what is held: first the ups, then the downs.
+    private mutating func update() -> [RemoteKeyEvent] {
+        let wanted = modifiers.filter { $0.state == .sent }.flatMap(\.keys) + (switcher?.keys ?? []) + held.flatMap(\.keys)
+        let ups = down.reversed().filter { !wanted.contains($0) }
+        down.removeAll { !wanted.contains($0) }
+        var downs: [RemoteKey] = []
+        for key in wanted where !down.contains(key) && !downs.contains(key) { downs.append(key) }
+        down += downs
+        return ups.map { RemoteKeyEvent(key: $0, isDown: false) } + downs.map { RemoteKeyEvent(key: $0, isDown: true) }
+    }
+}
+
+/// From the keyboard's events to what the remote computer is told: `KeyTracker`
+/// for the keys as they are here, and the key map after it, if there is one.
+/// The release shortcut is the tracker's, so no map can take it away.
+public struct KeyTranslator {
+    private var tracker: KeyTracker
+    private var mapper: KeyMapper?
+
+    public init(releaseShortcut: KeyShortcut, map: KeyMap) {
+        tracker = KeyTracker(releaseShortcut: releaseShortcut)
+        mapper = map.isEmpty ? nil : KeyMapper(map)
+    }
+
+    public mutating func handle(_ event: KeyTracker.Event, flags: UInt, sendsUpAtOnce: Bool = false) -> KeyTracker.Outcome {
+        var outcome = tracker.handle(event, flags: flags, sendsUpAtOnce: sendsUpAtOnce)
+        guard mapper != nil else { return outcome }
+        outcome.remote = outcome.isReleaseShortcut ? mapper!.releaseAll() : outcome.remote.flatMap { mapper!.handle($0) }
+        return outcome
+    }
+
+    /// - Returns: what has to be sent before the pointer event.
+    public mutating func handle(_ action: RemotePointerEvent.Action) -> [RemoteKeyEvent] {
+        mapper?.handle(action) ?? []
+    }
+
+    /// The key-ups for everything still held.
+    public mutating func releaseAll() -> [RemoteKeyEvent] {
+        let events = tracker.releaseAll()
+        return mapper?.releaseAll() ?? events
+    }
+
+    /// A modifier that is held meanwhile comes back with the next key.
+    /// - Returns: the key-ups for everything held by the old map.
+    public mutating func change(to map: KeyMap) -> [RemoteKeyEvent] {
+        let events = releaseAll()
+        mapper = map.isEmpty ? nil : KeyMapper(map)
+        return events
+    }
+}

@@ -11,7 +11,8 @@ import WieldeskCore
 final class KeyCapture: @unchecked Sendable {
     private let lock = NSLock()
     private let session: RemoteSession
-    private var tracker: KeyTracker
+    private var translator: KeyTranslator
+    @MainActor private var map: WieldeskCore.KeyMap
     private var layout: KeyboardLayout?
     /// Whether keys are the session's now, by whichever way.
     private var isSending = false
@@ -21,11 +22,13 @@ final class KeyCapture: @unchecked Sendable {
     init(
         session: RemoteSession,
         releaseShortcut: KeyShortcut,
+        map: WieldeskCore.KeyMap,
         onReleaseShortcut: @escaping @MainActor () -> Void
     ) {
         self.session = session
         self.onReleaseShortcut = onReleaseShortcut
-        tracker = KeyTracker(releaseShortcut: releaseShortcut)
+        self.map = map
+        translator = KeyTranslator(releaseShortcut: releaseShortcut, map: map)
     }
 
     /// Brings the tap and the key state in line with `state`.
@@ -54,9 +57,24 @@ final class KeyCapture: @unchecked Sendable {
     func stop() {
         removeTap()
         lock.withLock {
-            tracker.releaseAll().forEach(session.send)
+            translator.releaseAll().forEach(session.send)
             isSending = false
         }
+    }
+
+    /// Counts from the next key on.
+    @MainActor
+    func change(to map: WieldeskCore.KeyMap) {
+        guard map != self.map else { return }
+        self.map = map
+        lock.withLock { translator.change(to: map).forEach(session.send) }
+    }
+
+    /// Sends a pointer event, after the modifiers that belong to it.
+    @MainActor
+    func send(_ event: RemotePointerEvent) {
+        lock.withLock { translator.handle(event.action).forEach(session.send) }
+        session.send(event)
     }
 
     @MainActor
@@ -79,7 +97,7 @@ final class KeyCapture: @unchecked Sendable {
         case .interrupted:
             // Key-ups may have been missed. What is still held comes back with
             // the next key's flags.
-            lock.withLock { tracker.releaseAll().forEach(session.send) }
+            lock.withLock { translator.releaseAll().forEach(session.send) }
             return false
         case .event(KeyTap.systemDefined, let event):
             guard lock.withLock({ isSending }), let event = NSEvent(cgEvent: event) else { return false }
@@ -97,20 +115,23 @@ final class KeyCapture: @unchecked Sendable {
             let trackerEvent: KeyTracker.Event
             switch type {
             case .keyDown:
-                let text = layout?.text(
-                    keyCode: keyCode,
-                    isShifted: flags & ModifierBits.shift != 0,
-                    keyboardType: UInt32(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeyboardType))
-                )
+                let type = UInt32(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeyboardType))
+                func text(isShifted: Bool) -> String? {
+                    layout?.text(keyCode: keyCode, isShifted: isShifted, keyboardType: type)
+                }
                 trackerEvent = .down(
-                    RemoteKey(keyCode: keyCode, text: text),
+                    RemoteKey(
+                        keyCode: keyCode,
+                        text: text(isShifted: flags & ModifierBits.shift != 0),
+                        plainText: text(isShifted: false)
+                    ),
                     isRepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0
                 )
             case .keyUp: trackerEvent = .up(keyCode: keyCode)
             case .flagsChanged: trackerEvent = .modifier(keyCode: keyCode)
             default: return nil
             }
-            let outcome = tracker.handle(trackerEvent, flags: flags, sendsUpAtOnce: sendsUpAtOnce && type == .keyDown)
+            let outcome = translator.handle(trackerEvent, flags: flags, sendsUpAtOnce: sendsUpAtOnce && type == .keyDown)
             outcome.remote.forEach(session.send)
             // Nothing may follow until the main thread has taken the tap away.
             if outcome.isReleaseShortcut { isSending = false }

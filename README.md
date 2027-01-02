@@ -91,6 +91,48 @@ needs the word `open` before it: `wieldesk open connection`.
 
 Passwords are refused on the command line, where other programs could read them. Wieldesk asks for them.
 
+### Keys for another kind of computer
+
+A connection can have a key map, for example to keep the feel of a Mac on a Windows computer. Without one, and
+for keys it does not name, every key is sent as it is. Press *Keys…* in the connection list, or use the command:
+
+```sh
+wieldesk connection keys preset "My PC" windows          # replaces the whole map
+wieldesk connection keys set "My PC" control+a=home control+e=end
+wieldesk connection keys remove "My PC" control+a
+wieldesk connection keys show "My PC"
+wieldesk connection keys clear "My PC"
+wieldesk connection keys names                           # all names of keys
+```
+
+The preset `windows`:
+
+| On the Mac | On the PC |
+|---|---|
+| Left and right Command | Left and right Control |
+| Control, left Option | Windows key |
+| Right Option | Right Alt |
+| Command-Tab | Alt-Tab. Hold Command and press Tab, with Shift to go back. The arrows and Escape work too. |
+| 英数, かな | 無変換, 変換 |
+
+With it Control is the Windows key, so habits such as Control-A would open panels of Windows. Map the ones you
+use, as in the second line above.
+
+- An entry is a key, or modifiers and a key: `left_command`, `command+tab`. Without `left_` or `right_` it stands for
+  both sides. Letters are found by what they type, in every keyboard layout. A more exact entry goes first, and
+  Shift may always be held besides.
+- A modifier goes to the remote computer with the next key, click or scroll, or as a tap when you let go of it alone.
+  So a combination such as `control+a=home` does not open the Start menu.
+- A change counts at once, also for an open session.
+- The release shortcut is taken before the map and always works.
+- `windows` is also the Command key, and `alt` the Option key, if the remote computer is a Mac.
+- **変換** is `henkan_ultravnc` for UltraVNC, which ignores the usual symbol, and `henkan` for other servers. TightVNC and
+  TigerVNC on Windows take neither 変換 nor 無変換. There, map to other keys, such as `eisu=left_alt` and `kana=right_alt`,
+  and let a program on the PC turn a tap of them into what you need.
+
+Not possible: Windows-L, because Windows does not take it from programs, and media keys. Control-Alt-Delete
+(Forward Delete on a Mac) depends on the server: UltraVNC can pass it on if it runs as a service.
+
 ### Links
 
 ```sh
@@ -177,7 +219,15 @@ connections:
     ssh: me@bastion.example.com:22
 ```
 
-`port`, `username` and `ssh` are optional. `ssh` is the server to [connect through](#ssh-tunnels).
+`port`, `username`, `ssh` and `keys` are optional. `ssh` is the server to [connect through](#ssh-tunnels).
+`keys` is the [key map](#keys-for-another-kind-of-computer):
+
+```yaml
+    keys:
+      left_command: left_control
+      command+tab: alt+tab
+      control+a: home
+```
 
 `release_shortcut` is one key with at least one of `control`, `option` and `command`, and optionally
 `shift`. The keys are the letters and digits (as positions on a US keyboard), `f1` to `f12`, `escape`,

@@ -36,6 +36,30 @@ final class CommandLineArgumentsTests: XCTestCase {
         XCTAssertTrue(problem("connection")?.contains("wieldesk open connection") ?? false)
     }
 
+    func testKeyMaps() {
+        func request(_ action: KeyMapRequest.Action, _ name: String = "My PC") -> CommandLineArguments {
+            .keyMap(KeyMapRequest(connection: name, action: action))
+        }
+        func keys(_ arguments: String...) throws -> CommandLineArguments {
+            try CommandLineArguments(["connection", "keys"] + arguments)
+        }
+        XCTAssertEqual(try keys("show", "My PC"), request(.show))
+        XCTAssertEqual(try keys("set", "My PC", "eisu=muhenkan", "control+a=home"), request(.set(["eisu=muhenkan", "control+a=home"])))
+        XCTAssertEqual(try keys("remove", "My PC", "control+a"), request(.remove(["control+a"])))
+        XCTAssertEqual(try keys("preset", "My PC", "windows"), request(.preset("windows")))
+        XCTAssertEqual(try keys("clear", "--", "-pc"), request(.clear, "-pc"))
+        XCTAssertEqual(try keys("names"), .keyNames)
+        XCTAssertEqual(try keys("show", "names"), request(.show, "names"))
+        XCTAssertEqual(try keys("set", "--help"), .help)
+        for wrong in [
+            [], ["show"], ["show", "a", "b"], ["set", "a"], ["set", "a", "eisu"], ["set", "a", "nokey=tab"], ["set", "a", "muhenkan=eisu"],
+            ["remove", "a", "nokey"], ["preset", "a"], ["preset", "a", "amiga"], ["change", "a"], ["show", "-a"], ["clear", "a", "--force"]
+        ] {
+            XCTAssertThrowsError(try CommandLineArguments(["connection", "keys"] + wrong), "\(wrong)")
+        }
+        XCTAssertThrowsError(try parse("--full-screen", "connection", "keys", "show", "a"))
+    }
+
     func testMistakes() {
         for arguments in [
             ["a", "b"], ["--full-screen", "--maximized", "a"], ["--full-screen"], ["open"], ["--ssh"], ["a", "--ssh"], ["--ssh", "gate"],
@@ -71,28 +95,30 @@ final class CommandSocketTests: XCTestCase {
         let request = OpenRequest(
             target: .address(.vnc, ComputerAddress(user: "私", host: "a", port: 1)), ssh: SSHServer("me@gate"), window: .maximized
         )
-        XCTAssertTrue(try CommandSocket.listen(in: folder) { $0 == request ? nil : "another one" })
+        XCTAssertTrue(try CommandSocket.listen(in: folder) {
+            $0 == .open(request) ? AppAnswer(output: "done") : AppAnswer(problem: "another one")
+        })
 
         // Act
-        let isTaken = try CommandSocket.send(request, in: folder)
+        let answer = try CommandSocket.send(.open(request), in: folder)
 
         // Assert
-        XCTAssertTrue(isTaken)
-        XCTAssertThrowsError(try CommandSocket.send(OpenRequest(target: .typed("b")), in: folder)) {
+        XCTAssertEqual(answer?.output, "done")
+        XCTAssertThrowsError(try CommandSocket.send(.open(OpenRequest(target: .typed("b"))), in: folder)) {
             XCTAssertEqual($0 as? CommandSocket.Refusal, CommandSocket.Refusal(reason: "another one"))
         }
     }
 
     func testNobodyListens() throws {
-        XCTAssertFalse(try CommandSocket.send(OpenRequest(target: .typed("a")), in: folder))
+        XCTAssertNil(try CommandSocket.send(.open(OpenRequest(target: .typed("a"))), in: folder))
     }
 
     func testOnlyOneCopyListens() throws {
-        XCTAssertTrue(try CommandSocket.listen(in: folder) { _ in nil })
+        XCTAssertTrue(try CommandSocket.listen(in: folder) { _ in AppAnswer() })
 
-        XCTAssertFalse(try CommandSocket.listen(in: folder) { _ in "the second" })
+        XCTAssertFalse(try CommandSocket.listen(in: folder) { _ in AppAnswer(problem: "the second") })
 
-        XCTAssertTrue(try CommandSocket.send(OpenRequest(target: .typed("a")), in: folder))
+        XCTAssertNotNil(try CommandSocket.send(.open(OpenRequest(target: .typed("a"))), in: folder))
     }
 
     func testTheSocketThatACrashLeftBehindIsReplaced() throws {
@@ -105,16 +131,16 @@ final class CommandSocketTests: XCTestCase {
         while !FileManager.default.fileExists(atPath: folder.appendingPathComponent("command.sock").path), nc.isRunning { usleep(10_000) }
         kill(nc.processIdentifier, SIGKILL)
         nc.waitUntilExit()
-        let request = OpenRequest(target: .typed("a"))
+        let request = AppCommand.open(OpenRequest(target: .typed("a")))
 
         // Act
-        let isTakenBefore = try CommandSocket.send(request, in: folder)
-        let isListening = try CommandSocket.listen(in: folder) { _ in nil }
+        let answerBefore = try CommandSocket.send(request, in: folder)
+        let isListening = try CommandSocket.listen(in: folder) { _ in AppAnswer() }
 
         // Assert
-        XCTAssertFalse(isTakenBefore)
+        XCTAssertNil(answerBefore)
         XCTAssertTrue(isListening)
-        XCTAssertTrue(try CommandSocket.send(request, in: folder))
+        XCTAssertNotNil(try CommandSocket.send(request, in: folder))
     }
 
     func testTheFolderIsClosedToOthers() throws {
@@ -122,7 +148,7 @@ final class CommandSocketTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o777])
 
         // Act
-        _ = try CommandSocket.listen(in: folder) { _ in nil }
+        _ = try CommandSocket.listen(in: folder) { _ in AppAnswer() }
 
         // Assert
         for (path, mode) in [(folder.path, 0o700), (folder.appendingPathComponent("command.sock").path, 0o600)] {
@@ -137,7 +163,7 @@ final class CommandSocketTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: target) }
         try FileManager.default.createSymbolicLink(at: folder, withDestinationURL: target)
 
-        XCTAssertThrowsError(try CommandSocket.listen(in: folder) { _ in nil })
+        XCTAssertThrowsError(try CommandSocket.listen(in: folder) { _ in AppAnswer() })
     }
 }
 

@@ -8,10 +8,14 @@ public struct RemoteKey: Equatable, Sendable {
     public let keyCode: UInt16
     /// What the key types with Shift taken into account, but no other modifier.
     public let text: String?
+    /// What it types without Shift, if that is known. Only for finding the key
+    /// in a key map.
+    public let plainText: String?
 
-    public init(keyCode: UInt16, text: String? = nil) {
+    public init(keyCode: UInt16, text: String? = nil, plainText: String? = nil) {
         self.keyCode = keyCode
         self.text = text
+        self.plainText = plainText
     }
 }
 

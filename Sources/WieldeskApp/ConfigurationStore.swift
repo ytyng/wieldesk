@@ -123,7 +123,12 @@ final class ConfigurationStore {
 
     /// - Returns: what went wrong, or nil.
     func update(_ change: (inout [Connection]) -> Void) async -> String? {
-        guard canEdit else { return "The connections cannot be changed now." }
+        guard canEdit else {
+            if isExternal, problem == nil, configuration.overrideWriteCommand == nil {
+                return "The connections are read-only without config_override_write_command."
+            }
+            return "The connections cannot be changed now."
+        }
         do {
             if let command, let writeCommand = configuration.overrideWriteCommand, case .fetched(let old) = external {
                 isSaving = true
@@ -138,6 +143,29 @@ final class ConfigurationStore {
         }
         reloadAfterSaving()
         return nil
+    }
+
+    /// - Parameter change: gets the map as it is stored at that moment.
+    /// - Returns: what went wrong, or nil.
+    func updateKeyMap(of name: String, _ change: (KeyMap) throws -> KeyMap) async -> String? {
+        reload()
+        // A change that is refused must not run the commands.
+        if let current = configuration.connections.first(where: { $0.name == name }) {
+            do { _ = try change(current.keyMap) } catch { return error.localizedDescription }
+        }
+        var refusal: String?
+        let problem = await update { connections in
+            guard let index = connections.firstIndex(where: { $0.name == name }) else {
+                refusal = "There is no saved connection \"\(name)\" any more."
+                return
+            }
+            do {
+                connections[index].keyMap = try change(connections[index].keyMap)
+            } catch {
+                refusal = error.localizedDescription
+            }
+        }
+        return problem ?? refusal
     }
 
     private func reloadAfterSaving() {
