@@ -75,7 +75,11 @@ public final class SSHTunnel: RemoteTunnel, @unchecked Sendable {
         }
         do {
             // Not disclaimed: for the local network, ssh counts as this app.
-            let pid = try ChildProcess.spawn(program, arguments, input: ends[1], output: ends[1], errors: messages[1])
+            // The path is for a ProxyCommand in the user's configuration.
+            let pid = try ChildProcess.spawn(
+                program, arguments, input: ends[1], output: ends[1], errors: messages[1],
+                searchPath: SettingCommand.searchPath
+            )
             condition.withLock { self.pid = pid }
             watch(pid, messages: messages[0])
             return ends[0]
@@ -146,7 +150,7 @@ public final class SSHTunnel: RemoteTunnel, @unchecked Sendable {
     /// What ssh said, if it did not end well. Parts of it come from the server.
     private var message: String? {
         condition.withLock {
-            guard status != 0 else { return nil }
+            guard let status, status != 0 else { return nil }
             let lines = String(decoding: complaint, as: UTF8.self).split(whereSeparator: \.isNewline).suffix(8).map { line in
                 String(String.UnicodeScalarView(line.unicodeScalars.filter(ComputerAddress.isVisible)))
             }

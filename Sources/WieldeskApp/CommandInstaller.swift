@@ -28,7 +28,9 @@ enum CommandInstaller {
             // A question for the password may be open for long.
             let problem = await Task.detached { install(script) }.value
             isRunning = false
-            if let problem { tell("The command was not installed.", problem) } else { succeeded(installation) }
+            runModally {
+                if let problem { tell("The command was not installed.", problem) } else { succeeded(installation) }
+            }
         }
     }
 

@@ -125,10 +125,7 @@ public enum CommandLineArguments: Equatable, Sendable {
         var rest = text[separator.upperBound...]
         if rest.hasSuffix("/") { rest = rest.dropLast() }
         // Not shown, because it has the password in it.
-        if let at = rest.lastIndex(of: "@"), rest[..<at].contains(":") {
-            throw Problem(reason: "A password does not belong on the command line, where other programs can read it. "
-                + "Wieldesk asks for it.")
-        }
+        guard !OpenRequest.hasPassword(rest) else { throw Problem(reason: OpenRequest.passwordProblem) }
         guard var address = ComputerAddress(String(rest)), !address.host.contains(where: { "/?#%".contains($0) }) else {
             throw Problem(reason: "This is not an address like vnc://user@computer.local:5900.")
         }
@@ -136,6 +133,7 @@ public enum CommandLineArguments: Equatable, Sendable {
             guard let decoded = user.removingPercentEncoding, decoded.unicodeScalars.allSatisfy(ComputerAddress.isVisible) else {
                 throw Problem(reason: "The user name in the address is not valid.")
             }
+            guard !decoded.contains(":") else { throw Problem(reason: OpenRequest.passwordProblem) }
             address.user = decoded
         }
         return .address(kind, address)

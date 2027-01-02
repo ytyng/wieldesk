@@ -131,6 +131,10 @@ public final class VNCSession: RemoteSession {
         return .sent
     }
 
+    /// Whoever closes the window lets go of the session before the library says
+    /// that the connection has ended.
+    deinit { tunnel?.end(hasFailed: false) { _ in } }
+
     @MainActor private func received(cutText: String) {
         guard !hasEnded, !connection.isAppleRemoteDesktop else { return }
         delegate?.session(self, didReceiveClipboard: cutText)
@@ -195,7 +199,9 @@ public final class VNCSession: RemoteSession {
             return RemoteSessionFailure(kind: .unsupported, detail: detail)
         case VNCError.connection(.failed(let underlying?)):
             return failure(underlying)
-        case VNCError.connection(.closedDuringHandshake(_, let underlying?)):
+        // The library throws it with and without the wrapper.
+        case VNCError.connection(.closedDuringHandshake(_, let underlying?)),
+             VNCError.ConnectionError.closedDuringHandshake(_, let underlying?):
             return failure(underlying)
         case NWError.posix(let code):
             return RemoteSessionFailure(kind: RemoteSessionFailure.kind(posixCode: code.rawValue), detail: detail)

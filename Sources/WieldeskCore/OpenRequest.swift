@@ -52,6 +52,7 @@ public struct OpenRequest: Equatable, Codable, Sendable {
             return through(connection)
         case .typed(let text):
             if let connection = saved.first(where: { $0.name == text }) { return through(connection) }
+            guard !Self.hasPassword(text) else { return .refuse(Self.passwordProblem) }
             guard let address = ComputerAddress(text) else {
                 return .refuse("\"\(text)\" is neither a saved connection nor an address like computer.local:5900.")
             }
@@ -62,6 +63,14 @@ public struct OpenRequest: Equatable, Codable, Sendable {
         case .address(let kind, let address):
             return match(kind, address, in: saved).map(Resolution.open) ?? new(kind, address, isLink: isLink)
         }
+    }
+
+    public static let passwordProblem = "A password does not belong on the command line, where other programs can read it. "
+        + "Wieldesk asks for it."
+
+    /// - Parameter address: `USER:PASSWORD@HOST`, or an address as it should be.
+    static func hasPassword(_ address: some StringProtocol) -> Bool {
+        address.lastIndex(of: "@").map { address[..<$0].contains(":") } ?? false
     }
 
     /// The password was saved for the computer at the end of the other way.
@@ -86,7 +95,8 @@ public struct OpenRequest: Equatable, Codable, Sendable {
         var connection = Connection(
             name: "", protocol: kind, host: address.host, port: address.port, username: address.user ?? "", ssh: ssh
         )
-        connection.name = connection.address
+        // With the user: a saved connection may have the address as its name.
+        connection.name = address.user.map { "\($0)@\(connection.address)" } ?? connection.address
         if let problem = connection.problem { return .refuse(problem) }
         return isLink ? .ask(connection) : .open(connection)
     }
@@ -113,7 +123,7 @@ public enum LinkError: Error, Equatable, Sendable {
         case .unknownItem: "It has a part that Wieldesk does not know, or one twice."
         case .mixed: "It names a saved connection and another way to connect at the same time."
         case .host: "The host is missing, or has characters that do not belong in one."
-        case .user: "The user name has characters that do not belong in one."
+        case .user: "The user name is empty, too long, or has characters other than ASCII letters, digits and signs."
         case .port: "The port is not a number from 1 to 65535."
         case .ssh: SSHServer.problem
         case .window: "The window can only be full-screen or maximized."
@@ -165,9 +175,12 @@ extension OpenRequest {
             address.port = port
         }
         if let user = items["user"] {
-            guard (1...128).contains(user.count), user.unicodeScalars.allSatisfy(ComputerAddress.isVisible) else {
+            // Spaces, blank letters or stacked accents could write other lines
+            // into the question that the user answers.
+            guard (1...128).contains(user.utf8.count), user.utf8.allSatisfy({ (0x21...0x7E).contains($0) }) else {
                 throw LinkError.user
             }
+            guard !user.contains(":") else { throw LinkError.password }
             address.user = user
         }
         var ssh: SSHServer?

@@ -14,8 +14,8 @@ started+=($!)
 
 screens() { grep -c "screen sent" "$OUT/server.log" || true; }
 other_screens() { grep -c "screen sent" "$OUT/other-server.log" || true; }
-running() { pgrep -f "^$APP" | wc -l | tr -d ' '; }
-tunnels() { pgrep -f "^ssh .*-W localhost:5997" | wc -l | tr -d ' '; }
+running() { { pgrep -f "^$APP" || true; } | wc -l | tr -d ' '; }
+tunnels() { { pgrep -f "^ssh .*-W localhost:5997" || true; } | wc -l | tr -d ' '; }
 find_app() { app=$(pgrep -f "^$APP" | head -n 1); }
 
 eventually() { # what wanted command...
@@ -140,6 +140,9 @@ open "$ask"
 sleep 2
 screencapture -x "$OUT/link-question.png"
 expect "screens before the answer" "$(other_screens)" 2
+# The app goes on behind the question.
+expect "a wrong command meanwhile" "$(status "My Mac")" 1
+expect "its answer" "$(grep -c "neither a saved connection" "$OUT/command.txt" || true)" 1
 press_button Cancel
 sleep 1
 expect "screens after Cancel" "$(other_screens)" 2

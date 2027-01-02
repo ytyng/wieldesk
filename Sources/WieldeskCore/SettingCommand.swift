@@ -116,7 +116,7 @@ public enum SettingCommand {
     }
 
     /// An app started from the Finder has none of the folders Homebrew uses.
-    private static var searchPath: String {
+    static var searchPath: String {
         let path = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
         let missing = ["/opt/homebrew/bin", "/usr/local/bin"].filter { !path.split(separator: ":").contains($0[...]) }
         return ([path] + missing).joined(separator: ":")

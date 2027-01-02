@@ -101,6 +101,7 @@ open 'wieldesk://connect?host=localhost&port=5900&user=me&ssh=user@bastion&windo
 
 The first form opens a saved connection, by its percent-encoded name. The second takes `host`, and optionally
 `port`, `user`, `ssh`, `protocol` (`vnc`) and `window` (`full-screen` or `maximized`).
+Host and user name are ASCII without spaces.
 
 Any web page can open such a link. So Wieldesk asks before it connects to a computer that you did not save in
 exactly this way, and names the computer and the SSH server. A link with a password is refused, and so is one

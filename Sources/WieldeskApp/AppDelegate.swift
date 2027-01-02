@@ -99,10 +99,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let answer = Answer()
                 let isAnswered = DispatchSemaphore(value: 0)
                 DispatchQueue.main.async {
+                    guard answer.claim() else { return }
                     MainActor.assumeIsolated { answer.problem = self?.take(request) }
                     isAnswered.signal()
                 }
-                return isAnswered.wait(timeout: .now() + 5) == .success ? answer.problem : nil
+                if isAnswered.wait(timeout: .now() + 5) == .timedOut {
+                    // What was reported as not done must not happen later.
+                    if answer.claim() { return "Wieldesk is busy. Try again." }
+                    isAnswered.wait()
+                }
+                return answer.problem
             }
             if !isListening { logger.notice("another copy of Wieldesk takes the commands") }
         } catch {
@@ -113,6 +119,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Written before the semaphore is signalled, and read after it.
     private final class Answer: @unchecked Sendable {
         var problem: String?
+        private let lock = NSLock()
+        private var isClaimed = false
+
+        /// - Returns: true for the first caller only.
+        func claim() -> Bool {
+            lock.withLock {
+                defer { isClaimed = true }
+                return !isClaimed
+            }
+        }
     }
 
     private func take(_ request: OpenRequest) -> String? {
@@ -144,7 +160,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .ask(let connection):
             guard !isShowingAlert else { return nil }
             isShowingAlert = true
-            DispatchQueue.main.async { [self] in
+            runModally { [self] in
                 let isWanted = isConnectionWanted(connection)
                 isShowingAlert = false
                 if isWanted { show(connection, as: request.window) }
@@ -173,7 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func refuse(_ problem: String, title: String) {
         guard !isShowingAlert else { return }
         isShowingAlert = true
-        DispatchQueue.main.async { [self] in
+        runModally { [self] in
             let alert = NSAlert()
             alert.messageText = title
             alert.informativeText = problem

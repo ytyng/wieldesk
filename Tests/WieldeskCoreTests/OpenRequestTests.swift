@@ -59,9 +59,9 @@ final class OpenRequestTests: XCTestCase {
 
     func testALinkWithAnAddress() throws {
         XCTAssertEqual(
-            try link("wieldesk://connect?host=a.local&port=5901&user=First%20Last&ssh=me@gate:22&window=full-screen"),
+            try link("wieldesk://connect?host=a.local&port=5901&user=first.last@corp&ssh=me@gate:22&window=full-screen"),
             OpenRequest(
-                target: .address(.vnc, ComputerAddress(user: "First Last", host: "a.local", port: 5901)),
+                target: .address(.vnc, ComputerAddress(user: "first.last@corp", host: "a.local", port: 5901)),
                 ssh: SSHServer("me@gate:22"), window: .fullScreen
             )
         )
@@ -84,6 +84,9 @@ final class OpenRequestTests: XCTestCase {
             ("wieldesk://connect?host=a&port=", .port), ("wieldesk://connect?host=a&port=0x50", .port),
             ("wieldesk://connect?host=a&user=", .user), ("wieldesk://connect?host=a&user=a%0Ab", .user),
             ("wieldesk://connect?host=a&user=a%E2%80%AEb", .user),
+            ("wieldesk://connect?host=a&user=me:hunter2", .password),
+            ("wieldesk://connect?host=a&user=me%20%20Saved%20connection:%20Office", .user),
+            ("wieldesk://connect?host=a&user=a" + String(repeating: "%CC%81", count: 200), .user),
             ("wieldesk://connect?host=a&ssh=-oProxyCommand%3Dx", .ssh), ("wieldesk://connect?host=a&ssh=", .ssh),
             ("wieldesk://connect?host=a&window=hidden", .window), ("wieldesk://connect?host=a&protocol=rdp", .unsupportedProtocol)
         ]
@@ -131,9 +134,23 @@ final class OpenRequestTests: XCTestCase {
         XCTAssertEqual(typed("new.local:5901"), .open(Connection(name: "new.local:5901", host: "new.local", port: 5901)))
         XCTAssertEqual(typed("localhost"), .open(Connection(name: "localhost", host: "localhost")))
         XCTAssertEqual(
-            typed("you@casper.local"), .open(Connection(name: "casper.local", host: "casper.local", username: "you"))
+            typed("you@casper.local"), .open(Connection(name: "you@casper.local", host: "casper.local", username: "you"))
         )
         guard case .refuse = typed("My Mac") else { return XCTFail("neither a name nor an address") }
+        XCTAssertEqual(typed("me:hunter2@casper.local"), .refuse(OpenRequest.passwordProblem))
+        XCTAssertEqual(typed("me:hunter2@not valid"), .refuse(OpenRequest.passwordProblem))
+    }
+
+    func testASessionOfAnotherUserIsNotTheSavedConnection() {
+        // Arrange
+        let saved = Connection(name: "casper.local", host: "casper.local", username: "me")
+        let request = OpenRequest(target: .typed("bob@casper.local"))
+
+        // Act
+        guard case .open(let other) = request.resolve(in: [saved], isLink: false) else { return XCTFail("refused") }
+
+        // Assert
+        XCTAssertNil(ConnectionRow.session(for: saved, saved: [saved], sessions: [(id: 1, connection: other)]))
     }
 
     func testAnotherSSHServerDoesNotGetTheSavedPassword() {

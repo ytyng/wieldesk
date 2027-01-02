@@ -1,3 +1,4 @@
+import RoyalVNCKit
 import XCTest
 @testable import WieldeskCore
 @testable import WieldeskVNC
@@ -41,7 +42,7 @@ final class SSHTunnelTests: XCTestCase {
         // A connection without a sign-in counts against the next ones, if the
         // daemon is not told otherwise above.
         let deadline = Date(timeIntervalSinceNow: 10)
-        while !isListening(), Date() < deadline { try await Task.sleep(nanoseconds: 50_000_000) }
+        while !isListening(on: port), Date() < deadline { try await Task.sleep(nanoseconds: 50_000_000) }
     }
 
     override func tearDown() async throws {
@@ -78,7 +79,7 @@ final class SSHTunnelTests: XCTestCase {
         XCTAssertEqual(process.terminationStatus, 0, program)
     }
 
-    private func isListening() -> Bool {
+    private func isListening(on port: Int) -> Bool {
         let client = socket(AF_INET, SOCK_STREAM, 0)
         defer { close(client) }
         var address = sockaddr_in()
@@ -202,14 +203,55 @@ final class SSHTunnelTests: XCTestCase {
 
         // Act
         let recorder = try await connect(to: server.port)
-        let listening = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        let isForwarding = isListening(on: forwarded)
+        let files = try FileManager.default.contentsOfDirectory(atPath: folder.path)
 
         // Assert
         XCTAssertEqual(recorder.state, .connected)
-        XCTAssertFalse(listening.contains("mark"))
-        XCTAssertFalse(listening.contains("control"))
+        XCTAssertFalse(isForwarding)
+        XCTAssertFalse(files.contains("mark"))
+        XCTAssertFalse(files.contains("control"))
         recorder.session.disconnect()
         try await expectNoProcess()
+    }
+
+    func testSSHEndsWithASessionThatIsGoneWhileConnecting() async throws {
+        // Arrange
+        let silent = socket(AF_INET, SOCK_STREAM, 0)
+        defer { close(silent) }
+        let port = try FakeRFBServer.unusedPort()
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = in_port_t(port).bigEndian
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let bound = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(silent, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+        XCTAssertEqual(bound, 0)
+        XCTAssertEqual(listen(silent, 4), 0)
+        self.port = port
+        try configure()
+        var session: VNCSession? = VNCSession(host: "127.0.0.1", port: 5900, tunnel: try tunnel(to: 5900))
+        session?.connect()
+        let deadline = Date(timeIntervalSinceNow: 5)
+        while try processes() == 0, Date() < deadline { try await Task.sleep(nanoseconds: 50_000_000) }
+        XCTAssertEqual(try processes(), 1)
+
+        // Act
+        session?.disconnect()
+        session = nil
+
+        // Assert
+        try await expectNoProcess()
+    }
+
+    func testAnEndDuringTheHandshakeKeepsItsReason() {
+        let error = VNCError.ConnectionError.closedDuringHandshake(
+            handshakingPhase: "test", underlyingError: POSIXError(.ETIMEDOUT)
+        )
+
+        XCTAssertEqual(VNCSession.failure(error)?.kind, RemoteSessionFailure.kind(posixCode: ETIMEDOUT))
+        XCTAssertNotEqual(VNCSession.failure(error)?.kind, .closed)
     }
 
     func testAProgramThatIsMissingIsAFailure() async throws {
